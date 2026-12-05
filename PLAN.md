@@ -1,0 +1,14 @@
+# AVITPlanner — master plan
+Status: planning handoff, Phase 0 pending. Owner: AV/IT systems integrator. Local path D:\avitplanner; proposed private GitHub repository, Supabase project and Vercel project: avitplanner. Tagline: Design. Plan. Connect. Build.
+
+## Vision
+Build a reusable browser-based engineering coordination editor inspired by SketchUp object editing, Bluebeam markups, CAD precision and Figma collaboration, without copying proprietary code/interfaces. First pilot: INA Museum, Moirang, Manipur, India. Later sites may include stores, auditoriums, schools and commercial buildings. Desktop-first design with tablet/mobile inspection and commenting. Primary view is orthographic 2D top-down, not photorealistic 3D. Every wall, label, equipment item and annotation is individually editable. Shared architectural geometry supports separate discipline views, ceiling plans and service pathways. Contractors can review, branch, comment and issue protected versions remotely. The public museum Discovery Finder, Living Book playback and theatre media systems are separate applications; AVITPlanner plans their physical installations. Future facility control integration is optional, not a prerequisite.
+
+## Controlling requirements
+Read the detailed companion specifications in docs/. The authority-approved museum source controls geometry; generated images are illustrative only and contain incorrect walls, exit locations, seating counts, dimensions and approval markings. Never use them as construction documents. Preserve Zones A–E; F is a blue-glass artifact gallery with projection area; G is one theatre, one screen facing seats, seats shifted right and proposed left exterior exit with clear aisle subject to architect/fire approval. All dimensions provisional until measured. See docs/INA_MUSEUM.md.
+
+## Delivery
+Phase 0: initialize documentation and assess; no implementation until approval. Five build phases: 1 foundation/CAD; 2 engineering tools; 3 collaboration/revisions; 4 import/reports; 5 deployment/QA. Each has independently tested milestones and owner approval. See docs/ROADMAP.md. Phase 1 must deliver real editing, not a static image. Use an independent canonical model, reliable persistence, proper permissions and immutable issued snapshots. AI image recognition is assisted and must be verified, not magic conversion of pixels into exact geometry.
+
+## Source of truth
+AGENTS.md governs future sessions. docs/FEATURES.md lists requirements; docs/ARCHITECTURE.md and docs/UI_DESIGN.md describe proposed design; docs/TESTING.md lists acceptance tests; docs/DECISIONS.md records approvals and assumptions; PROJECT_STATUS.md and development/HANDOFF.md track progress. Reference image index explains provenance. Expand these into detailed architecture/schema and traceable milestones during Phase 0 without losing requirements. Save future chat decisions as change requests in repository, not solely in model memory.

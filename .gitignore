@@ -1,0 +1,8 @@
+node_modules/
+.env
+.env.*
+!.env.example
+references/**/*.png
+*.local.log
+.avitplanner-data/
+.vercel/

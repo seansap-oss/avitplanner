@@ -1,0 +1,21 @@
+{
+  "name": "avitplanner",
+  "version": "0.4.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "start": "node server.mjs",
+    "test": "node --test",
+    "backup": "node development/recovery-cli.mjs backup",
+    "verify-backup": "node development/recovery-cli.mjs verify",
+    "restore-backup": "node development/recovery-cli.mjs restore",
+    "bundle": "node development/bundle.mjs"
+  },
+  "engines": {
+    "node": ">=22.18.0"
+  },
+  "dependencies": {
+    "nodemailer": "10.6.3",
+    "three": "0.187.0"
+  }
+}

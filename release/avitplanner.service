@@ -1,0 +1,22 @@
+[Unit]
+Description=AVITPlanner persistent application service
+After=network.target
+
+[Service]
+Type=simple
+User=avitplanner
+Group=avitplanner
+WorkingDirectory=/opt/avitplanner/current
+EnvironmentFile=/etc/avitplanner.env
+ExecStart=/usr/bin/node /opt/avitplanner/current/server.mjs
+Restart=on-failure
+StateDirectory=avitplanner
+StateDirectoryMode=0700
+UMask=0077
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+
+[Install]
+WantedBy=multi-user.target

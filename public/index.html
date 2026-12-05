@@ -1,0 +1,85 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#121822">
+  <title>AVITPlanner · INA Museum</title>
+  <link rel="icon" href="/assets/avitplanner-mark.png">
+  <link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+  <header class="masthead">
+    <div class="brand"><img src="/assets/avitplanner-mark.png" alt=""><div><strong>AVITPlanner</strong><span>Engineering coordination</span></div></div>
+    <button id="projects" class="project-switch" type="button"></button>
+    <nav class="workspace-tabs" aria-label="Drawing views">
+      <button id="plan" data-view="plan" type="button"></button>
+      <button id="ceiling" data-view="ceiling" type="button"></button>
+      <button id="model-view" data-view="3d" type="button"></button>
+    </nav>
+    <div class="masthead-actions">
+      <button id="team" type="button"></button>
+      <button id="chat" type="button"></button>
+      <button id="versions" type="button"></button>
+      <button id="save" class="primary" type="button"></button>
+    </div>
+  </header>
+  <main class="workspace">
+    <aside class="sidebar layers-panel" aria-label="Layers and assets">
+      <div class="panel-tabs"><button data-panel="layers" type="button">Layers</button><button data-panel="assets" type="button">Assets</button></div>
+      <div class="panel-content">
+        <div class="section-head"><label for="layer-search" id="list-title">Drawing layers</label><button id="add-layer" type="button" aria-label="Add layer"></button><button id="add-symbol" type="button" aria-label="Create custom symbol" hidden></button></div>
+        <input id="layer-search" type="search" placeholder="Find a layer…" autocomplete="off">
+        <div id="layers"></div>
+      </div>
+      <div class="sidebar-foot"><button id="backup" type="button"></button><button id="load" type="button"></button><button id="exchange" type="button"></button><input id="backup-file" type="file" accept=".json,application/json" hidden><input id="dxf-file" type="file" accept=".dxf" hidden></div>
+    </aside>
+    <section class="drawing" aria-label="Drawing workspace">
+      <div id="toolbar" class="toolbar" aria-label="Drawing tools"></div>
+      <div id="canvas-wrap" class="canvas-wrap">
+        <div class="drawing-label"><span id="drawing-title"></span><strong id="scale-badge"></strong></div>
+        <div id="tool-palette" class="tool-palette" aria-label="Movable drawing tools">
+          <button id="palette-grip" type="button" aria-label="Move tool palette" title="Drag to move. Arrow keys also move the palette.">⠿</button>
+          <div id="palette-tools"></div>
+        </div>
+        <svg id="canvas" aria-label="Interactive drawing canvas" tabindex="0" role="application">
+          <defs>
+            <pattern id="grid-pattern" patternUnits="userSpaceOnUse" width="500" height="500"><path d="M 500 0 L 0 0 0 500" fill="none" stroke="#d5dde5" stroke-width="1" vector-effect="non-scaling-stroke"/></pattern>
+            <pattern id="hvac-hatch" patternUnits="userSpaceOnUse" width="120" height="120" patternTransform="rotate(45)"><rect width="120" height="120" fill="#e1f0f1"/><path d="M0 0V120" stroke="#4aa1a9" stroke-width="42"/></pattern>
+          </defs>
+          <rect id="grid" width="100%" height="100%" fill="url(#grid-pattern)" pointer-events="none"/>
+          <g id="drawing-objects"></g><g id="drawing-preview" pointer-events="none"></g>
+        </svg>
+        <div id="viewer" class="viewer" aria-label="3D coordination model" hidden></div>
+        <div id="viewer-actions" class="viewer-actions" hidden>
+          <button id="wall-height" type="button" aria-pressed="false">Full walls</button>
+          <button id="top-camera" type="button">Top</button>
+          <button id="fit-model" type="button">Fit 3D</button>
+        </div>
+        <div id="tool-help" class="tool-help"></div>
+        <div class="zoom-controls"><button id="zoom-out" type="button" aria-label="Zoom out"></button><output id="zoom-value"></output><button id="zoom-in" type="button" aria-label="Zoom in"></button><button id="fit" type="button" aria-label="Fit drawing"></button></div>
+      </div>
+    </section>
+    <aside class="sidebar inspector-panel" aria-label="Properties and revision history">
+      <div class="panel-tabs"><button data-inspector="properties" type="button">Properties</button><button data-inspector="schedule" type="button">Schedules</button><button data-inspector="versions" type="button">Versions</button></div>
+      <div class="panel-content" id="inspector"></div>
+    </aside>
+  </main>
+  <footer class="statusbar">
+    <span id="coordinates">X — · Y —</span>
+    <label>Units <select id="units" aria-label="Display units"><option value="m">m</option><option value="mm">mm</option><option value="cm">cm</option><option value="ft">ft</option><option value="in">in</option></select></label>
+    <span id="revision-status"></span>
+    <span id="save-status" role="status"></span>
+    <time id="release"></time>
+  </footer>
+  <dialog id="dialog"><form method="dialog" id="dialog-form"></form></dialog>
+  <dialog id="team-dialog" class="team-dialog" aria-labelledby="team-title">
+    <header><div><span>AVITPlanner</span><strong id="team-title">Project workspace</strong></div><button id="close-team" type="button">Close</button></header>
+    <div id="team-body" class="team-body"></div>
+  </dialog>
+  <dialog id="team-task"><form method="dialog"></form></dialog>
+  <div id="context-menu" class="context-menu" hidden></div>
+  <script type="importmap">{"imports":{"three":"/vendor/three.module.js"}}</script>
+  <script type="module" src="/app.js"></script>
+</body>
+</html>
