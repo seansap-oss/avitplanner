@@ -84,7 +84,7 @@ export function calibratedLength(a, b, scale) {
   return distance(a, b) * (scale?.factor ?? 1);
 }
 
-const kinds = new Set(['zone', 'wall', 'arc', 'door', 'window', 'rect', 'circle', 'label', 'dimension', 'route', 'truss', 'path', 'markup']);
+const kinds = new Set(['zone', 'wall', 'arc', 'door', 'window', 'rect', 'circle', 'label', 'dimension', 'route', 'truss', 'path', 'markup', 'media']);
 const validId = value => typeof value === 'string' && /^[\w-]{1,100}$/.test(value);
 const validText = value => typeof value === 'string' && value.length <= 300;
 const validNumber = value => Number.isFinite(value) && Math.abs(value) <= 1e12;
@@ -106,6 +106,10 @@ export function validateDrawing(drawing) {
     if (object.fill !== undefined && !validColor(object.fill)) throw new Error('Invalid object color');
     if (object.points !== undefined && (!Array.isArray(object.points) || !object.points.every(point => Array.isArray(point) && point.length === 2 && point.every(validNumber)))) throw new Error('Invalid polygon');
     if (object.kind === 'zone' && (!object.points || object.points.length < 3)) throw new Error('Invalid zone');
+    if (object.kind === 'media' && (!object.media || !/^[a-f0-9-]{36}$/i.test(object.media.id) || !['image', 'video'].includes(object.media.type) ||
+        !['floor', 'wall'].includes(object.media.surface) || !validNumber(object.media.screenHeight) || object.media.screenHeight <= 0 ||
+        !validNumber(object.elevation) || object.elevation < 0 || object.width <= 0 || object.height <= 0)) throw new Error('Invalid drawing media');
+    if (object.markupScale !== undefined && (!validNumber(object.markupScale) || object.markupScale < 0.35 || object.markupScale > 5)) throw new Error('Invalid note size');
     if (object.anchor && (!validNode(object.anchor) || !['dx', 'dy', 'u', 'v'].every(key => object.anchor[key] === undefined || validNumber(object.anchor[key])) || (object.anchor.object && !validId(object.anchor.object)))) throw new Error('Invalid drawing anchor');
     if (object.text && (object.kind !== 'label' || !textStyles.some(([mode]) => mode === object.text.mode) ||
         !['start', 'middle', 'end'].includes(object.text.align) || typeof object.text.wrap !== 'boolean' || !validColor(object.text.color) ||

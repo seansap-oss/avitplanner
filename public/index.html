@@ -12,6 +12,7 @@
   <header class="masthead">
     <div class="brand"><img src="/assets/avitplanner-mark.png" alt=""><div><strong>AVITPlanner</strong><span>Engineering coordination</span></div></div>
     <button id="projects" class="project-switch" type="button"></button>
+    <button id="file-menu" class="project-switch" type="button">File</button>
     <nav class="workspace-tabs" aria-label="Drawing views">
       <button id="plan" data-view="plan" type="button"></button>
       <button id="ceiling" data-view="ceiling" type="button"></button>
@@ -22,10 +23,16 @@
       <button id="chat" type="button"></button>
       <button id="versions" type="button"></button>
       <button id="save" class="primary" type="button"></button>
+      <button id="capture-screen" type="button" aria-label="Export screenshot" title="Export screenshot"></button>
+      <button id="reset-layout" type="button" aria-label="Reset workspace layout" title="Reset workspace layout"></button>
+      <button id="fullscreen" type="button" aria-label="Enter fullscreen" title="Enter fullscreen"></button>
     </div>
   </header>
   <main class="workspace">
-    <aside class="sidebar layers-panel" aria-label="Layers and assets">
+    <aside class="sidebar layers-panel" data-dock-panel="library" aria-label="Layers and assets">
+      <div class="dock-header"><button class="dock-grip" type="button" data-dock-grip aria-label="Move Layers and Assets panel">⠿ <span>Library</span></button><div class="dock-actions"><button type="button" data-dock-side="left" aria-label="Dock Layers and Assets left" title="Dock left">⇤</button><button type="button" data-dock-side="right" aria-label="Dock Layers and Assets right" title="Dock right">⇥</button><button type="button" data-float aria-label="Float Layers and Assets" title="Float panel">↗</button><button type="button" data-collapse aria-label="Collapse Layers and Assets" title="Collapse panel">−</button></div></div>
+      <button class="dock-restore" type="button" data-restore-panel aria-label="Expand Layers and Assets" title="Expand Layers and Assets"></button>
+      <div class="dock-resize" data-dock-resize aria-hidden="true"></div>
       <div class="panel-tabs"><button data-panel="layers" type="button">Layers</button><button data-panel="assets" type="button">Assets</button></div>
       <div class="panel-content">
         <div class="section-head"><label for="layer-search" id="list-title">Drawing layers</label><button id="add-layer" type="button" aria-label="Add layer"></button><button id="add-symbol" type="button" aria-label="Create custom symbol" hidden></button></div>
@@ -60,7 +67,10 @@
         <div class="zoom-controls"><button id="zoom-out" type="button" aria-label="Zoom out"></button><output id="zoom-value"></output><button id="zoom-in" type="button" aria-label="Zoom in"></button><button id="fit" type="button" aria-label="Fit drawing"></button></div>
       </div>
     </section>
-    <aside class="sidebar inspector-panel" aria-label="Properties and revision history">
+    <aside class="sidebar inspector-panel" data-dock-panel="inspector" aria-label="Properties, schedules and versions">
+      <div class="dock-header"><button class="dock-grip" type="button" data-dock-grip aria-label="Move Properties panel">⠿ <span>Inspector</span></button><div class="dock-actions"><button type="button" data-dock-side="left" aria-label="Dock Properties left" title="Dock left">⇤</button><button type="button" data-dock-side="right" aria-label="Dock Properties right" title="Dock right">⇥</button><button type="button" data-float aria-label="Float Properties" title="Float panel">↗</button><button type="button" data-collapse aria-label="Collapse Properties" title="Collapse panel">−</button></div></div>
+      <button class="dock-restore" type="button" data-restore-panel aria-label="Expand Properties" title="Expand Properties"></button>
+      <div class="dock-resize" data-dock-resize aria-hidden="true"></div>
       <div class="panel-tabs"><button data-inspector="properties" type="button">Properties</button><button data-inspector="schedule" type="button">Schedules</button><button data-inspector="versions" type="button">Versions</button></div>
       <div class="panel-content" id="inspector"></div>
     </aside>
@@ -72,12 +82,18 @@
     <span id="save-status" role="status"></span>
     <time id="release"></time>
   </footer>
+  <input id="media-file" type="file" accept="image/png,image/jpeg,image/webp,image/gif,video/mp4,video/webm,video/ogg" hidden>
   <dialog id="dialog"><form method="dialog" id="dialog-form"></form></dialog>
   <dialog id="team-dialog" class="team-dialog" aria-labelledby="team-title">
     <header><div><span>AVITPlanner</span><strong id="team-title">Project workspace</strong></div><button id="close-team" type="button">Close</button></header>
     <div id="team-body" class="team-body"></div>
   </dialog>
   <dialog id="team-task"><form method="dialog"></form></dialog>
+  <dialog id="screenshot-dialog" aria-labelledby="screenshot-title">
+    <form method="dialog"><h2 id="screenshot-title">Drawing screenshot</h2><img alt="Captured drawing viewport" class="screenshot-preview">
+      <p class="muted" role="status"></p><div class="dialog-actions"><button type="submit">Close</button><button type="button" data-copy-image>Copy PNG</button><button type="button" data-share-image>Share</button><button type="button" class="primary" data-download-image>Download PNG</button></div>
+    </form>
+  </dialog>
   <div id="context-menu" class="context-menu" hidden></div>
   <script type="importmap">{"imports":{"three":"/vendor/three.module.js"}}</script>
   <script type="module" src="/app.js"></script>

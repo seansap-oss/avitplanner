@@ -9,6 +9,10 @@ import { applyEngineeringFields, choices, createEquipment, engineeringFields, ne
 import { exportDxf, importDxf } from './dxf.js';
 import { createTeam } from './team.js';
 import { anchorAt, defaultText, noteColors, resizeProportion, resolveAnchor, textStyles } from './markups.js';
+import { configureFullscreen, configureWorkspaceLayout } from './layout.js';
+import { createMediaLibrary } from './media.js';
+import { drawingPng, showScreenshot } from './screenshot.js';
+import { canRotate, objectBounds, resizeObjectCorner, rotateObject, toLocal, toWorld } from './transforms.js';
 
 const $ = selector => document.querySelector(selector);
 const canvas = $('#canvas');
@@ -19,7 +23,8 @@ const menu = $('#context-menu');
 const dialog = $('#dialog');
 const dialogForm = $('#dialog-form');
 const tools = {
-  select: ['Select', 'V', 'Click to select. Shift-click adds to the selection. Drag to move.'],
+  select: ['Select', 'V', 'Drag one item. Shift-drag moves the selected group.'],
+  'select-zone': ['Select zones', '', 'Click a zone to edit the background boundary.'],
   pan: ['Pan', 'H', 'Drag to pan. Scroll to zoom at the pointer.'],
   wall: ['Wall', 'W', 'Click a start and an end point. Snaps to nearby wall joints.'],
   arc: ['Curve', 'A', 'Click the start, a point on the curve, and the end.'],
@@ -89,13 +94,25 @@ let pathPoints = [];
 let gesture = null;
 let previewDrawing = null;
 let placingAsset = null;
+let placingMedia = null;
 let space = false;
 let camera = { x: 0, y: 0, scale: 0.04 };
 let fitScale = 0.04;
 let viewer = null;
 let viewerLoad = null;
+let pendingMediaFocus = null;
 let fullWalls = false;
 let textMode = 'straight';
+const media = createMediaLibrary((id, ready) => {
+  if (ready) {
+    if (selection.size === 1 && drawing().objects.some(item => selection.has(item.id) && item.media?.id === id)) renderInspector();
+    paint();
+    return;
+  }
+  const poster = media.peek(id)?.poster;
+  if (poster) canvas.querySelectorAll('[data-media-frame="' + id + '"]').forEach(node => node.setAttribute('href', poster));
+  if (view === '3d') viewer?.render(true);
+});
 const templates = () => [...library, ...(drawing().symbols ?? [])];
 
 function hasDraftChanges() {
@@ -215,6 +232,7 @@ function toolbarButton(id, title, options = {}) {
 function activeTool(id) {
   tool = id;
   placingAsset = null;
+  placingMedia = null;
   firstPoint = null;
   pathPoints = [];
   previewElement.replaceChildren();
@@ -235,8 +253,9 @@ function renderTools() {
     '<div class="toolbar-spacer"></div>' + toolbarButton('grid', 'Toggle grid', { pressed: gridVisible }) +
     toolbarButton('snap', 'Toggle snapping', { label: 'Snap', pressed: snapping });
   $('#tool-help').textContent = view === '3d' ? 'Drag to orbit. Right-drag to pan. Scroll to zoom. Click an element for properties.'
-    : placingAsset ? 'Click the drawing to place ' + placingAsset.name.toLowerCase() + '.' : tools[tool][2];
-  canvas.dataset.tool = placingAsset ? 'place' : tool;
+    : placingMedia ? 'Click the plan to place the media. For a screen, click a wall to align it.' :
+    placingAsset ? 'Click the drawing to place ' + placingAsset.name.toLowerCase() + '.' : tools[tool][2];
+  canvas.dataset.tool = placingAsset || placingMedia ? 'place' : tool;
   const palette = $('#tool-palette');
   if (palette) {
     palette.hidden = view === '3d';
@@ -336,11 +355,15 @@ function renderInspector() {
   if (isOpening) fields.unshift(field('Position on wall (%)', 't', +(item.t * 100).toFixed(2), 'type="number" step="any" min="0" max="100" required'));
   if (!['wall', 'door', 'window', 'dimension', 'route', 'truss'].includes(item.kind)) fields.push(field('Rotation (°)', 'angle', item.angle, 'type="number" step="any" required'));
   const route = item.kind === 'route' && scheduleRows(drawing()).routes.find(route => route.id === item.id);
-  const ratio = ['rect', 'circle'].includes(item.kind) ? choices('Resize proportion', 'ratioMode', [['free', 'Free resize'], ['locked', 'Lock current proportion'], ['golden', 'Golden ratio · 1.618']], item.ratioMode ?? 'free') : '';
+  const ratio = ['rect', 'circle', 'media'].includes(item.kind) ? choices('Resize proportion', 'ratioMode', [['free', 'Free resize'], ['locked', 'Lock current proportion'], ['golden', 'Golden ratio · 1.618']], item.ratioMode ?? 'free') : '';
+  const mediaFields = item.kind === 'media' ?
+    choices('Media surface', 'mediaSurface', [['floor', 'Flat on plan'], ['wall', 'Wall display']], item.media.surface) +
+    '<div class="field-grid">' + field('Bottom elevation (' + unit + ')', 'mediaElevation', item.elevation / units[unit], 'type="number" min="0" step="any" required') +
+    field('Screen height (' + unit + ')', 'mediaScreenHeight', item.media.screenHeight / units[unit], 'type="number" min="0.000001" step="any" required') + '</div>' : '';
   node.innerHTML = '<div class="object-header">' + icon(item.kind === 'zone' ? 'rect' : item.kind) + '<div><strong>' + h(item.name) + '</strong><small>' + h(item.kind) + (locked ? ' · Read-only' : '') + '</small></div></div>' +
     '<form id="object-form"><fieldset' + (locked ? ' disabled' : '') + '><legend>Object settings</legend>' + field('Name', 'name', item.name, 'required maxlength="150"') +
     '<label>Layer<select name="layer">' + drawing().layers.map(layer => '<option value="' + layer.id + '"' + (layer.id === item.layer ? ' selected' : '') + (layer.locked && layer.id !== item.layer ? ' disabled' : '') + '>' + h(layer.name) + '</option>').join('') + '</select></label>' +
-    '<div class="field-grid">' + fields.join('') + '</div>' + ratio + engineeringFields(item, drawing(), unit, field) +
+    '<div class="field-grid">' + fields.join('') + '</div>' + ratio + mediaFields + engineeringFields(item, drawing(), unit, field) +
     (route ? '<dl class="summary"><dt>Horizontal</dt><dd>' + h(mmText(route.length.horizontal, unit)) + '</dd><dt>Vertical</dt><dd>' + h(mmText(route.length.vertical, unit)) + '</dd><dt>Allowance</dt><dd>' + h(mmText(route.length.allowance, unit)) + '</dd><dt>Total</dt><dd>' + h(mmText(route.length.total, unit)) + '</dd></dl>' : '') +
     '<button class="primary" type="submit">Apply changes</button></fieldset></form>' +
     (isOpening ? '<p class="muted">Attached at X ' + h(mmText(position.x * factor, unit)) + ' · Y ' + h(mmText(position.y * factor, unit)) + '</p>' : '') +
@@ -348,37 +371,100 @@ function renderInspector() {
     (ratio && !locked ? '<button data-golden-ratio title="Apply the golden ratio to this size">φ Golden ratio</button>' : '') +
     '<button data-duplicate' + (locked ? ' disabled' : '') + '>Duplicate</button><button data-delete class="danger"' + (locked ? ' disabled' : '') + '>' +
     (team.active ? 'Remove in copy' : 'Delete') + '</button></div>';
+  if (item.kind === 'media') {
+    const section = document.createElement('section');
+    section.className = 'media-inspector';
+    const entry = media.peek(item.media.id);
+    if (entry) {
+      if (entry.video) {
+        entry.element.controls = true;
+        section.append(entry.element);
+      } else {
+        section.append(entry.element);
+      }
+      if (view !== '3d' && item.media.surface === 'wall') {
+        const show = document.createElement('button');
+        show.type = 'button';
+        show.dataset.view = '3d';
+        show.dataset.focusMedia = item.id;
+        show.textContent = 'See display in 3D';
+        section.append(show);
+      } else if (view === '3d') {
+        const focus = document.createElement('button');
+        focus.type = 'button';
+        focus.dataset.focusMedia = item.id;
+        focus.textContent = 'Focus display';
+        section.append(focus);
+      }
+    } else {
+      section.textContent = 'Media loads from this browser.';
+      void media.get(item.media.id);
+    }
+    node.prepend(section);
+  }
 }
 
 function paint() {
   const data = previewDrawing ?? drawing();
   const layers = new Map(data.layers.map(layer => [layer.id, layer]));
   const byId = resolveEngineering(data);
+  const mediaIds = new Set();
+  for (const item of data.objects) {
+    if (item.kind !== 'media' || !objectVisible(item, layers.get(item.layer))) continue;
+    mediaIds.add(item.media.id);
+    if (!media.peek(item.media.id)) void media.get(item.media.id);
+  }
+  media.pauseExcept(mediaIds);
   if (view === '3d') {
     viewer?.update(data, byId, selection, fullWalls);
     return;
   }
-  const order = { zone: 0, path: 1, rect: 1, circle: 1, arc: 2, wall: 2, door: 3, window: 3, truss: 4, route: 5, label: 6, dimension: 6, markup: 7 };
+  const order = { zone: 0, path: 1, rect: 2, circle: 2, arc: 3, wall: 3, door: 4, window: 4, truss: 5, route: 6, label: 7, dimension: 7, markup: 8 };
+  const orderOf = item => item.kind === 'media' ? (item.media.surface === 'floor' ? 1 : 6) : order[item.kind];
   const nodes = [...byId.values()].filter(item => objectVisible(item, layers.get(item.layer)))
-    .sort((a, b) => order[a.kind] - order[b.kind])
+    .sort((a, b) => orderOf(a) - orderOf(b))
     .map(item => item.kind === 'markup'
       ? renderCanvasNote(item, objectOrigin(item, byId), camera.scale, false)
-      : renderObject(item, layers.get(item.layer), byId, data, unit, selection.has(item.id)));
+      : renderObject(item, layers.get(item.layer), byId, data, unit, selection.has(item.id), media.peek(item.media?.id)?.poster));
   for (const item of data.objects) {
-    if (!team.canEdit() || !selection.has(item.id) || !objectVisible(byId.get(item.id), layers.get(item.layer)) || layers.get(item.layer).locked) continue;
-    if (item.kind === 'wall') {
+    if (!team.canEdit() || selection.size !== 1 || !selection.has(item.id) || !objectVisible(byId.get(item.id), layers.get(item.layer)) || layers.get(item.layer).locked) continue;
+    const origin = objectOrigin(byId.get(item.id), byId);
+    const transform = 'translate(' + origin.x + ' ' + origin.y + ') rotate(' + origin.angle + ')';
+    const bounds = objectBounds(item);
+    const square = ['rect', 'circle', 'media', 'zone', 'path', 'route', 'truss'].includes(item.kind) && !(item.kind === 'truss' && item.wall);
+    if (item.kind === 'wall' || item.kind === 'dimension') {
       for (const [end, x, y] of [['start', item.x, item.y], ['finish', item.x + item.width, item.y + item.height]]) {
         nodes.push(svg('circle', { cx: x, cy: y, r: 5 / camera.scale, class: 'handle', 'data-object': item.id, 'data-end': end }));
       }
     }
-    if (['rect', 'circle', 'arc'].includes(item.kind) && !item.bend && !item.mount) {
-      const handle = svg('rect', { x: item.width - 4 / camera.scale, y: item.height - 4 / camera.scale, width: 8 / camera.scale, height: 8 / camera.scale, class: 'handle', 'data-object': item.id, 'data-end': 'resize', transform: 'translate(' + item.x + ' ' + item.y + ') rotate(' + item.angle + ')' });
-      nodes.push(handle);
+    if (square && bounds && bounds.maxX > bounds.minX && bounds.maxY > bounds.minY) {
+      nodes.push(svg('rect', { x: bounds.minX, y: bounds.minY, width: bounds.maxX - bounds.minX, height: bounds.maxY - bounds.minY, class: 'transform-outline', transform }));
+      const corners = [['nw', bounds.minX, bounds.minY], ['ne', bounds.maxX, bounds.minY], ['sw', bounds.minX, bounds.maxY], ['se', bounds.maxX, bounds.maxY]];
+      for (const [corner, x, y] of corners) {
+        nodes.push(svg('rect', { x: x - 4.5 / camera.scale, y: y - 4.5 / camera.scale, width: 9 / camera.scale, height: 9 / camera.scale,
+          class: 'handle corner-handle corner-' + corner, 'data-object': item.id, 'data-end': 'corner', 'data-corner': corner, transform }));
+      }
     }
-    if (item.kind === 'label' && item.text) {
-      const origin = objectOrigin(item, byId);
-      const span = item.text.align === 'start' ? item.text.width : item.text.align === 'middle' ? item.text.width / 2 : -item.text.width;
-      const vertical = ['vertical', 'verticalCurve'].includes(item.text.mode);
+    if (item.kind === 'arc' && !item.bend) nodes.push(svg('circle', { cx: item.width, cy: item.height, r: 5 / camera.scale, class: 'handle', 'data-object': item.id, 'data-end': 'resize', transform }));
+    if (['door', 'window'].includes(item.kind)) nodes.push(svg('circle', { cx: item.width, r: 5 / camera.scale, class: 'handle', 'data-object': item.id, 'data-end': 'opening-resize', transform }));
+    if (item.kind === 'markup') nodes.push(svg('circle', { cx: origin.x + 26 * (item.markupScale ?? 1) / camera.scale, cy: origin.y - 27 * (item.markupScale ?? 1) / camera.scale,
+      r: 5 / camera.scale, class: 'handle', 'data-object': item.id, 'data-end': 'note-resize' }));
+    if (bounds && canRotate(item)) {
+      const x = bounds.center.x;
+      const top = bounds.minY - 26 / camera.scale;
+      const anchor = svg('g', { transform, class: 'transform-outline' });
+      anchor.append(svg('line', { x1: x, y1: top + 8 / camera.scale, x2: x, y2: bounds.minY }));
+      nodes.push(anchor);
+      const button = svg('g', { class: 'rotation-handle', 'data-object': item.id, 'data-end': 'rotate',
+        transform: transform + ' translate(' + x + ' ' + top + ') scale(' + (1 / camera.scale) + ')' });
+      button.append(svg('title', {}, 'Rotate item. Hold Shift for 15 degree increments.'));
+      button.append(svg('circle', { r: 10, class: 'rotation-knob' }), svg('path', { d: 'M4 2a5 5 0 1 1-.6-6M3-7l1 4-4 1', fill: 'none', stroke: '#0668dd', 'stroke-width': 1.5, 'pointer-events': 'none' }));
+      nodes.push(button);
+    }
+    if (item.kind === 'label') {
+      const style = item.text ?? { ...defaultText(), width: bounds.maxX - bounds.minX, size: 265, align: 'start', wrap: false };
+      const span = style.align === 'start' ? style.width : style.align === 'middle' ? style.width / 2 : -style.width;
+      const vertical = ['vertical', 'verticalCurve'].includes(style.mode);
       nodes.push(svg('circle', { cx: vertical ? 0 : span, cy: vertical ? span : 0, r: 6 / camera.scale,
         class: 'handle text-handle', 'data-object': item.id, 'data-end': 'text-resize',
         transform: 'translate(' + origin.x + ' ' + origin.y + ') rotate(' + origin.angle + ')' }));
@@ -388,7 +474,7 @@ function paint() {
     for (const [index, point] of coordinates.entries()) {
       if (item.kind === 'route' && ((index === 0 && item.source) || (index === coordinates.length - 1 && item.target))) continue;
       nodes.push(svg('circle', { cx: point.x, cy: point.y, r: 4 / camera.scale, class: 'handle',
-        transform: 'translate(' + item.x + ' ' + item.y + ') rotate(' + item.angle + ')', 'data-object': item.id, 'data-end': 'node', 'data-node': index }));
+        transform, 'data-object': item.id, 'data-end': 'node', 'data-node': index }));
     }
   }
   if (visible(layers.get('notes'))) {
@@ -430,11 +516,14 @@ function render() {
         inspector = 'properties';
         renderInspector();
         paint();
-      });
-      if (view === '3d') paint();
+      }, media);
+      if (view === '3d') {
+        paint();
+        if (pendingMediaFocus) { viewer.focusMedia(pendingMediaFocus); pendingMediaFocus = null; }
+      }
     }).catch(error => {
       console.warn('3D viewer unavailable', error);
-      $('#viewer').textContent = '3D needs WebGL 2. You can continue editing in Plan or Ceiling / MEP.';
+      $('#viewer').textContent = 'The 3D canvas could not start in this window. Open AVITPlanner in its Windows app window.';
       $('#viewer-actions').hidden = true;
     });
   }
@@ -647,6 +736,27 @@ function draftShape(kind, a, b) {
 function clickDraw(event) {
   const position = pointer(event, true);
   const hit = drawing().objects.find(item => item.id === event.target.closest('[data-object]')?.dataset.object);
+  if (placingMedia) {
+    const mediaObject = placingMedia;
+    const walls = document.elementsFromPoint(event.clientX, event.clientY).map(node => node.closest('[data-object]')?.dataset.object);
+    const wall = mediaObject.media.surface === 'wall' && drawing().objects.find(item => item.kind === 'wall' && walls.includes(item.id));
+    let center = position;
+    let angle = 0;
+    if (wall) {
+      const location = pointer(event);
+      const t = Math.max(0, Math.min(1, wallProjection(wall, location)));
+      const anchor = doorAnchor(wall, t);
+      const radians = anchor.angle * Math.PI / 180;
+      const side = Math.sign((location.x - anchor.x) * -Math.sin(radians) + (location.y - anchor.y) * Math.cos(radians)) || 1;
+      const offset = side * ((wall.thickness ?? 180) / 2 + mediaObject.height / 2 + 6);
+      center = { x: anchor.x - Math.sin(radians) * offset, y: anchor.y + Math.cos(radians) * offset };
+      angle = anchor.angle + (side < 0 ? 180 : 0);
+    }
+    const origin = toWorld({ ...center, angle }, { x: -mediaObject.width / 2, y: -mediaObject.height / 2 });
+    activeTool('select');
+    place({ ...mediaObject, ...origin, angle }, 'media');
+    return;
+  }
   if (placingAsset) {
     const asset = placingAsset;
     activeTool('select');
@@ -781,7 +891,7 @@ canvas.addEventListener('pointerdown', event => {
     canvas.setPointerCapture(event.pointerId);
     return;
   }
-  if (tool !== 'select' || placingAsset) {
+  if (!['select', 'select-zone'].includes(tool) || placingAsset || placingMedia) {
     clickDraw(event);
     return;
   }
@@ -790,14 +900,13 @@ canvas.addEventListener('pointerdown', event => {
     team.showNote(note);
     return;
   }
-  const hit = event.target.closest('[data-object]');
-  const item = drawing().objects.find(object => object.id === hit?.dataset.object);
-  if (event.shiftKey && item && selection.has(item.id)) {
-    selection.delete(item.id);
-    render();
-    return;
+  let hit = event.target.closest('[data-object]');
+  if (tool === 'select-zone' && !hit?.dataset.end) {
+    hit = document.elementsFromPoint(event.clientX, event.clientY).map(node => node.closest('.zone-background')).find(Boolean);
   }
-  if (!event.shiftKey && (!item || !selection.has(item.id))) selection.clear();
+  const item = drawing().objects.find(object => object.id === hit?.dataset.object);
+  const toggle = event.shiftKey && item && selection.has(item.id) && !hit.dataset.end;
+  if (!event.shiftKey) selection.clear();
   if (!item) {
     gesture = { mode: 'marquee', start: pointer(event), additive: event.shiftKey };
     canvas.setPointerCapture(event.pointerId);
@@ -807,9 +916,12 @@ canvas.addEventListener('pointerdown', event => {
   selection.add(item.id);
   inspector = 'properties';
   if (team.canEdit() && !layerFor(item.layer).locked) {
-    gesture = { mode: 'edit', item, end: hit.dataset.end, node: Number(hit.dataset.node), start: pointer(event), startScreen: { x: event.clientX, y: event.clientY }, current: drawing() };
+    const byId = resolveEngineering(drawing());
+    const origin = objectOrigin(byId.get(item.id), byId);
+    gesture = { mode: 'edit', item, origin, end: hit.dataset.end, corner: hit.dataset.corner, toggle, node: Number(hit.dataset.node),
+      start: pointer(event), startScreen: { x: event.clientX, y: event.clientY }, current: drawing() };
     canvas.setPointerCapture(event.pointerId);
-  }
+  } else if (toggle) selection.delete(item.id);
   render();
 });
 
@@ -831,11 +943,29 @@ canvas.addEventListener('pointermove', event => {
     return;
   }
   if (gesture?.mode === 'edit') {
-    const { start, end, node, item, current: original, startScreen } = gesture;
+    const { start, end, node, item, origin, corner, current: original, startScreen } = gesture;
     if (distance(startScreen, { x: event.clientX, y: event.clientY }) < 3 && !previewDrawing) return;
     const editable = candidate => !layerFor(candidate.layer).locked;
     let next;
-    if (end === 'node') {
+    if (end === 'rotate') {
+      const pivot = item.anchor ? origin : toWorld(origin, objectBounds(item).center);
+      const theta = point => Math.atan2(point.y - pivot.y, point.x - pivot.x);
+      const delta = (theta(current) - theta(start)) * 180 / Math.PI;
+      const adjusted = event.shiftKey ? Math.round(delta / 15) * 15 : delta;
+      next = original.objects.map(object => object.id === item.id ? rotateObject(item, origin, adjusted) : object);
+    } else if (end === 'corner') {
+      next = original.objects.map(object => object.id === item.id ? resizeObjectCorner(item, origin, corner, pointer(event, true), event.shiftKey) : object);
+    } else if (end === 'opening-resize') {
+      const parent = original.objects.find(object => object.id === item.parent);
+      const max = Math.hypot(parent.width, parent.height) * (1 - item.t);
+      const width = Math.max(1, Math.min(max, toLocal(origin, pointer(event, true)).x));
+      next = original.objects.map(object => object.id === item.id ? { ...item, width } : object);
+    } else if (end === 'note-resize') {
+      const before = Math.hypot(start.x - origin.x, start.y - origin.y);
+      const after = Math.hypot(current.x - origin.x, current.y - origin.y);
+      const markupScale = Math.max(0.35, Math.min(5, (item.markupScale ?? 1) * after / Math.max(1, before)));
+      next = original.objects.map(object => object.id === item.id ? { ...item, markupScale } : object);
+    } else if (end === 'node') {
       const world = pointer(event, true);
       const rad = -item.angle * Math.PI / 180;
       const x = world.x - item.x;
@@ -851,19 +981,26 @@ canvas.addEventListener('pointermove', event => {
         if (!circularArc({ x: updated.width, y: updated.height }, updated.bend)) return;
       }
       next = original.objects.map(object => object.id === item.id ? updated : object);
-    } else if (end && item.kind === 'wall') {
+    } else if ((end === 'start' || end === 'finish') && item.kind === 'wall') {
       const endpoint = pointer(event, true);
       next = moveWallJoint(original.objects, item.id, end, endpoint, snapping, editable);
+    } else if ((end === 'start' || end === 'finish') && item.kind === 'dimension') {
+      const point = pointer(event, true);
+      const from = end === 'start' ? point : item;
+      const finish = end === 'finish' ? point : { x: item.x + item.width, y: item.y + item.height };
+      const dimension = { ...item, x: from.x, y: from.y, width: finish.x - from.x, height: finish.y - from.y };
+      next = original.objects.map(object => object.id === item.id ? dimension : object);
     } else if (end === 'text-resize') {
       const origin = objectOrigin(item, resolveEngineering(original));
       const point = pointer(event);
       const rad = -item.angle * Math.PI / 180;
       const x = point.x - origin.x;
       const y = point.y - origin.y;
-      const vertical = ['vertical', 'verticalCurve'].includes(item.text.mode);
+      const actual = item.text ?? { ...defaultText(), width: objectBounds(item).maxX, size: 265, align: 'start', wrap: false };
+      const vertical = ['vertical', 'verticalCurve'].includes(actual.mode);
       const span = Math.abs(vertical ? x * Math.sin(rad) + y * Math.cos(rad) : x * Math.cos(rad) - y * Math.sin(rad));
-      const width = Math.max(50, span * (item.text.align === 'middle' ? 2 : 1));
-      const style = { ...item.text, width, size: Math.max(10, item.text.size * width / item.text.width) };
+      const width = Math.max(50, span * (actual.align === 'middle' ? 2 : 1));
+      const style = { ...actual, width, size: Math.max(10, actual.size * width / Math.max(1, actual.width)) };
       next = original.objects.map(object => object.id === item.id ? { ...object, text: style } : object);
     } else if (end === 'resize') {
       const point = pointer(event, true);
@@ -936,6 +1073,9 @@ canvas.addEventListener('pointerup', () => {
     const next = previewDrawing;
     previewDrawing = null;
     setDrawing(next);
+  } else if (completed?.mode === 'edit' && completed.toggle) {
+    selection.delete(completed.item.id);
+    render();
   }
   if (completed?.mode === 'marquee' && completed.box) {
     const { x, y, width, height } = completed.box;
@@ -1017,15 +1157,25 @@ function openProjects() {
     });
 }
 
-function exportBackup() {
-  download(encodeBackup(project()), 'application/json', '.avitplanner.json');
+async function exportBackup() {
+  try {
+    const current = project();
+    const attachments = await media.exportFiles(current);
+    const encoded = encodeBackup(current);
+    const contents = attachments.length ? JSON.stringify({ ...JSON.parse(encoded), attachments }) : encoded;
+    download(contents, 'application/json', '.avitplanner.json', current);
+  } catch (error) { status(error.message, true); }
 }
 
-function download(content, type, suffix) {
+function fileName(current) {
+  return current.name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/-+$/g, '') || 'drawing';
+}
+
+function download(content, type, suffix, current = project()) {
   const url = URL.createObjectURL(new Blob([content], { type }));
   const link = document.createElement('a');
   link.href = url;
-  link.download = (project().name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/-+$/g, '') || 'drawing') + suffix;
+  link.download = fileName(current) + suffix;
   link.click();
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
@@ -1035,13 +1185,55 @@ $('#backup-file').addEventListener('change', async event => {
   event.currentTarget.value = '';
   if (!file) return;
   try {
-    const imported = decodeBackup(await file.text());
+    if (file.size > 138 * 1024 ** 2) throw new Error('This project backup is too large.');
+    const raw = await file.text();
+    const imported = await media.importFiles(decodeBackup(raw), JSON.parse(raw).attachments);
     workspace.projects.push(imported);
     switchProject(imported.id);
   } catch (error) {
     status('Could not import: ' + error.message, true);
   }
 });
+
+$('#media-file').addEventListener('change', async event => {
+  const file = event.currentTarget.files[0];
+  event.currentTarget.value = '';
+  if (!file) return;
+  if (team.active) {
+    status('Media files use browser-local projects. Open a local drawing to insert them.', true);
+    return;
+  }
+  const target = project().id;
+  try {
+    status('Loading media…');
+    const entry = await media.importFile(file);
+    if (project().id !== target || team.active) throw new Error('The project changed while the media was loading. Reopen it and choose the file again.');
+    openDialog('Insert image or video', field('Name', 'name', entry.name.slice(0, 150), 'required maxlength="150"') +
+      choices('Placement', 'surface', [['floor', 'Flat on plan'], ['wall', 'TV or projector surface']], entry.video ? 'wall' : 'floor'),
+      'Place on drawing', values => {
+        if (project().id !== target || team.active) return;
+        const factor = drawing().scale?.factor ?? 1;
+        const wall = values.surface === 'wall';
+        const width = 1800;
+        const height = width * entry.height / entry.width;
+        view = 'plan';
+        activeTool('select');
+        placingMedia = { kind: 'media', name: values.name, width: width / factor, height: (wall ? 180 : height) / factor, elevation: wall ? 1050 : 0,
+          media: { id: entry.id, type: entry.video ? 'video' : 'image', surface: values.surface, screenHeight: height } };
+        render();
+      });
+  } catch (error) { status(error.message, true); }
+});
+
+async function exportScreenshot() {
+  const captureView = view;
+  const name = fileName(project());
+  try {
+    if (view === '3d' && !viewer) throw new Error('Wait for the 3D model to finish loading.');
+    const image = view === '3d' ? await viewer.screenshot() : await drawingPng(canvas, media);
+    showScreenshot(image, name, captureView === '3d' ? '3D' : captureView);
+  } catch (error) { status(error.message, true); }
+}
 
 $('#dxf-file').addEventListener('change', async event => {
   const file = event.currentTarget.files[0];
@@ -1095,7 +1287,7 @@ $('#inspector').addEventListener('submit', event => {
   }
   if ('angle' in changes) next.angle = Number(changes.angle);
   if ('t' in changes && Number(changes.t) !== +(item.t * 100).toFixed(2)) next.t = Number(changes.t) / 100;
-  if (((['rect', 'circle'].includes(item.kind) || (item.kind === 'arc' && !item.bend)) && (next.width <= 0 || next.height <= 0)) ||
+  if (((['rect', 'circle', 'media'].includes(item.kind) || (item.kind === 'arc' && !item.bend)) && (next.width <= 0 || next.height <= 0)) ||
       (['door', 'window'].includes(item.kind) && next.width <= 0) ||
       (['wall', 'dimension'].includes(item.kind) && Math.hypot(next.width, next.height) < 1) || next.thickness <= 0 ||
       ['x', 'y', 'width', 'height', 'angle', 'thickness'].filter(key => key in next).some(key => !Number.isFinite(next[key]) || Math.abs(next[key]) > 1e12)) {
@@ -1113,6 +1305,10 @@ $('#inspector').addEventListener('submit', event => {
   if (changes.ratioMode) {
     const axis = next.height !== item.height && next.width === item.width ? 'height' : 'width';
     Object.assign(next, resizeProportion(item, next.width, next.height, axis, changes.ratioMode));
+  }
+  if (item.kind === 'media') {
+    next.elevation = Number(changes.mediaElevation) * units[unit];
+    next.media = { ...item.media, surface: changes.mediaSurface, screenHeight: Number(changes.mediaScreenHeight) * units[unit] };
   }
   try {
     applyEngineeringFields(next, changes, unit, drawing());
@@ -1152,6 +1348,11 @@ $('#versions').onclick = () => {
 };
 $('#team').onclick = () => team.open(team.active ? 'members' : 'projects');
 $('#chat').onclick = () => team.open(team.active ? 'chat' : 'projects');
+$('#file-menu').onclick = event => {
+  const bounds = event.currentTarget.getBoundingClientRect();
+  showMenu(bounds.left, bounds.bottom + 4, [['open-drawing', 'Open drawing backup…'], ['import-dxf', 'Import DXF linework…'],
+    ['insert-media', 'Insert image or video…'], ['capture', 'Export screenshot…'], ['backup-drawing', 'Export drawing backup']]);
+};
 $('#backup').onclick = exportBackup;
 $('#load').onclick = () => $('#backup-file').click();
 $('#add-layer').onclick = () => openDialog('Add layer', field('Layer name', 'name', '', 'required maxlength="150" autofocus'), 'Add layer', ({ name }) => {
@@ -1263,7 +1464,7 @@ function editRouteNodes(item, remove) {
 }
 
 document.addEventListener('click', event => {
-  if (event.target.closest('#team-dialog, #team-task') || event.target.closest('#projects')) return;
+  if (event.target.closest('#team-dialog, #team-task, #screenshot-dialog, #projects, #file-menu')) return;
   const button = event.target.closest('button');
   if (!button) {
     menu.hidden = true;
@@ -1284,7 +1485,7 @@ document.addEventListener('click', event => {
   }
   if (action === 'shapes') {
     const bounds = button.getBoundingClientRect();
-    showMenu(bounds.left, bounds.bottom + 4, [['rect', 'Rectangle (R)'], ['circle', 'Ellipse (E)'], ['window', 'Window opening'], ['zone', 'Zone boundary'], ['truss', 'Straight truss'], ['text-straight', 'Text (T)'], ['pin', 'Place pin'], ['sticky', 'Place sticky note'], ['calibrate', 'Calibrate scale']]);
+    showMenu(bounds.left, bounds.bottom + 4, [['rect', 'Rectangle (R)'], ['circle', 'Ellipse (E)'], ['window', 'Window opening'], ['zone', 'Zone boundary'], ['select-zone', 'Select zones'], ['truss', 'Straight truss'], ['text-straight', 'Text (T)'], ['pin', 'Place pin'], ['sticky', 'Place sticky note'], ['calibrate', 'Calibrate scale']]);
   }
   if (action === 'undo') traverseHistory(undoStack, redoStack);
   if (action === 'redo') traverseHistory(redoStack, undoStack);
@@ -1309,6 +1510,13 @@ document.addEventListener('click', event => {
   if (command === 'pilot-review') team.open('pilot');
   if (command === 'team-projects') team.open('projects');
   if (command === 'local-projects') openProjects();
+  if (command === 'open-drawing') $('#backup-file').click();
+  if (command === 'backup-drawing') void exportBackup();
+  if (command === 'capture') void exportScreenshot();
+  if (command === 'insert-media') {
+    if (team.active) status('Media uses browser-local storage. Open a local drawing to insert it.', true);
+    else $('#media-file').click();
+  }
   if (command === 'fit') fit();
   if (command === 'import-dxf') $('#dxf-file').click();
   if (command === 'export-dxf') download(exportDxf(drawing(), view), 'application/dxf', '.dxf');
@@ -1371,9 +1579,13 @@ document.addEventListener('click', event => {
   }
   if (nextView && nextView !== view) {
     view = nextView;
-    selection.clear();
+    if (!drawing().objects.some(item => selection.has(item.id) && item.kind === 'media')) selection.clear();
     activeTool('select');
     render();
+  }
+  if (button.dataset.focusMedia && view === '3d') {
+    if (viewer) viewer.focusMedia(button.dataset.focusMedia);
+    else pendingMediaFocus = button.dataset.focusMedia;
   }
   if (nextPanel) {
     panel = nextPanel;
@@ -1407,7 +1619,7 @@ document.addEventListener('click', event => {
 });
 
 window.addEventListener('keydown', event => {
-  if (dialog.open || $('#team-dialog').open || $('#team-task').open || event.target.matches?.('input, textarea, select, [contenteditable]')) return;
+  if (dialog.open || $('#team-dialog').open || $('#team-task').open || $('#screenshot-dialog').open || event.target.matches?.('input, textarea, select, [contenteditable]')) return;
   const key = event.key.toLowerCase();
   const modifier = event.ctrlKey || event.metaKey;
   if (modifier) {
@@ -1449,8 +1661,12 @@ for (const [id, image, label] of [
   ['plan', 'layers', 'Plan'], ['ceiling', 'grid', 'Ceiling / MEP'], ['model-view', 'cube', '3D'], ['team', 'people', 'Team'], ['chat', 'chat', 'Chat'], ['versions', 'history', 'Versions'],
   ['save', 'save', 'Save checkpoint'], ['backup', 'download', 'Export backup'], ['load', 'upload', 'Import'],
   ['exchange', 'more', ''],
+  ['fullscreen', 'fullscreen', ''], ['reset-layout', 'layout', ''],
+  ['capture-screen', 'camera', ''],
   ['add-layer', 'plus', ''], ['add-symbol', 'plus', ''], ['zoom-in', 'plus', ''], ['zoom-out', 'minus', ''], ['fit', 'fit', '']
 ]) $('#' + id).innerHTML = icon(image) + (label ? '<span>' + label + '</span>' : '');
+$('.layers-panel [data-restore-panel]').innerHTML = icon('layers');
+$('.inspector-panel [data-restore-panel]').innerHTML = icon('layout');
 $('#team').setAttribute('aria-label', 'Team');
 $('#chat').setAttribute('aria-label', 'Chat');
 $('#exchange').setAttribute('aria-label', 'CAD exchange');
@@ -1498,6 +1714,10 @@ function configurePalette() {
   new ResizeObserver(() => { if (!palette.hidden) move(position); }).observe(palette);
 }
 
+const workspaceLayout = configureWorkspaceLayout($('.workspace'));
+configureFullscreen($('#fullscreen'), status);
+$('#capture-screen').onclick = () => { void exportScreenshot(); };
+$('#reset-layout').onclick = () => { workspaceLayout.reset(); fit(); };
 new ResizeObserver(frame).observe(stage);
 persist();
 render();

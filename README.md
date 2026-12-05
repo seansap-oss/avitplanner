@@ -4,7 +4,16 @@ A desktop-first engineering coordination editor with one drawing model for Plan,
 
 ## Run locally
 
-Use Node.js 22.18 or later. Run `npm.cmd ci` once to install the 3D dependency and then run `npm.cmd start`. Open [AVITPlanner](http://127.0.0.1:4173/). Use this address for browser-local drawings and the local team workspace. The 3D view requires WebGL 2.
+Use Node.js 22.18 or later. Run `npm.cmd ci` once to install the dependencies and then run `npm.cmd start`. Open [AVITPlanner](http://127.0.0.1:4173/). Use this address for browser-local drawings and the local team workspace. The 3D view uses WebGL when available and falls back to a software renderer.
+
+On Windows, **Open AVITPlanner.cmd** opens the same address in a separate Microsoft Edge app window without browser tabs or an address bar. The **Fullscreen** button opens fullscreen from a browser tab. The local server keeps running when the app window closes.
+
+## Workspace and media
+
+- Drag the grip on either side panel to float it. Drop it at the edge to dock, or use a dock arrow. Drag the resize edge or corner. The minus button collapses to an icon. **Reset workspace layout** restores the standard arrangement.
+- Drag one object to move it. Shift-click adds or removes objects from the selection. Shift-drag moves that group. **Shapes → Select zones** enables editing of background zones without changing layer locks. Drag a curved-arrow handle to rotate, hold Shift for 15° increments, or drag the resize handles. Wall openings and equipment mounts retain their geometric constraints.
+- Use **File → Insert image or video** for PNG, JPEG, WebP, GIF, MP4, WebM, or Ogg video up to 30 MB. A floor placement appears on the plan. For a wall display, click a wall to align the screen, then play the clip and use **See display in 3D**. Media is kept in browser-local projects and included in portable project backups.
+- Use the camera button or **File → Export screenshot** for a PNG of the current drawing or 3D view. Download or copy it, or use the device share sheet when available.
 
 ## Draw and coordinate
 

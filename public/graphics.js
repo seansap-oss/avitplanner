@@ -22,7 +22,11 @@ const paths = {
   pin: 'M12 22s6-7 6-13a6 6 0 1 0-12 0c0 6 6 13 6 13zm2-13a2 2 0 1 1-4 0 2 2 0 0 1 4 0',
   sticky: 'M4 4h16v11l-5 5H4zm11 16v-5h5M8 8h8m-8 4h7',
   chat: 'M4 4h16v12H9l-5 4zM8 8h8m-8 4h5',
-  people: 'M16 21v-2a4 4 0 0 0-4-4H7a4 4 0 0 0-4 4v2m18 0v-2a4 4 0 0 0-3-4M13 7a3.5 3.5 0 1 1-7 0 3.5 3.5 0 0 1 7 0m3-4a4 4 0 0 1 0 8'
+  people: 'M16 21v-2a4 4 0 0 0-4-4H7a4 4 0 0 0-4 4v2m18 0v-2a4 4 0 0 0-3-4M13 7a3.5 3.5 0 1 1-7 0 3.5 3.5 0 0 1 7 0m3-4a4 4 0 0 1 0 8',
+  fullscreen: 'M3 9V3h6m6 0h6v6m0 6v6h-6m-6 0H3v-6',
+  layout: 'M3 4h18v16H3zM8 4v16m8-16v16M11 10h2m-2 4h2',
+  media: 'M3 4h18v13H3zm7 4 4 2.5-4 2.5zm-1 12h6',
+  camera: 'M3 7h4l2-3h6l2 3h4v13H3zm13 6.5a4 4 0 1 1-8 0 4 4 0 0 1 8 0'
 };
 
 export const icon = name => '<svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round"><path d="' + (paths[name] ?? paths.more) + '"/></svg>';
@@ -71,7 +75,7 @@ function formattedLabel(group, item, byId, selected) {
 export function renderCanvasNote(note, position, scale, shared) {
   const [, color, pale] = displayColor(note.markupColor ?? note.color);
   const attributes = shared ? { 'data-note': note.id } : { 'data-object': note.id };
-  const group = svg('g', { ...attributes, class: 'canvas-note', transform: 'translate(' + position.x + ' ' + position.y + ') scale(' + (1 / scale) + ')' });
+  const group = svg('g', { ...attributes, class: 'canvas-note', transform: 'translate(' + position.x + ' ' + position.y + ') scale(' + ((note.markupScale ?? 1) / scale) + ')' });
   const type = note.markupType ?? note.type;
   group.append(svg('title', {}, note.body));
   if (type === 'sticky') {
@@ -86,7 +90,7 @@ export function renderCanvasNote(note, position, scale, shared) {
   return group;
 }
 
-export function renderObject(object, layer, byId, drawing, unit, selected) {
+export function renderObject(object, layer, byId, drawing, unit, selected, poster) {
   const origin = objectOrigin(object, byId);
   const { width: w, height: h, kind } = object;
   const color = selected ? '#0668dd' : layer.color;
@@ -101,12 +105,13 @@ export function renderObject(object, layer, byId, drawing, unit, selected) {
     if (kind === 'truss') group.append(svg('polyline', { points, fill: 'none', stroke: '#fff4cf', 'stroke-width': 1.5, 'stroke-dasharray': '4 4', 'vector-effect': 'non-scaling-stroke', 'pointer-events': 'none' }));
     return group;
   }
-  const group = svg('g', { 'data-object': object.id, transform: 'translate(' + origin.x + ' ' + origin.y + ') rotate(' + (origin.angle || 0) + ')', class: selected ? 'object selected' : 'object' });
+  const group = svg('g', { 'data-object': object.id, transform: 'translate(' + origin.x + ' ' + origin.y + ') rotate(' + (origin.angle || 0) + ')',
+    class: 'object' + (selected ? ' selected' : '') + (kind === 'zone' ? ' zone-background' : '') });
   const line = (x1, y1, x2, y2, extras = {}) => group.append(svg('line', { x1, y1, x2, y2, stroke: color, ...extras }));
   if (kind === 'zone') {
     const x = object.labelX ?? object.points.reduce((sum, point) => sum + point[0], 0) / object.points.length;
     const y = object.labelY ?? object.points.reduce((sum, point) => sum + point[1], 0) / object.points.length;
-    group.append(svg('polygon', { points: object.points.map(point => point.join(',')).join(' '), fill: object.fill ?? '#dce8e9', stroke: selected ? color : '#ffffff', 'stroke-width': selected ? 2 : 0.7, 'vector-effect': 'non-scaling-stroke' }));
+    group.append(svg('polygon', { points: object.points.map(point => point.join(',')).join(' '), fill: object.fill ?? '#dce8e9', stroke: selected ? color : '#ffffff', 'stroke-width': selected ? 2 : 0.7, 'vector-effect': 'non-scaling-stroke', class: 'zone-fill' }));
     if (object.code) {
       group.append(svg('circle', { cx: x, cy: y - 570, r: 270, fill: '#384b54', 'pointer-events': 'none' }));
       group.append(svg('text', { x, y: y - 470, 'text-anchor': 'middle', 'font-size': 285, 'font-weight': 700, fill: '#ffffff', 'pointer-events': 'none' }, object.code));
@@ -126,8 +131,16 @@ export function renderObject(object, layer, byId, drawing, unit, selected) {
     const thickness = byId.get(object.parent)?.thickness ?? 180;
     line(0, 0, w, 0, { stroke: '#b9dce7', 'stroke-width': thickness });
     line(0, 0, w, 0, { 'stroke-width': 1.5, 'vector-effect': 'non-scaling-stroke' });
+  } else if (kind === 'media') {
+    group.append(svg('rect', { width: w, height: h, fill: '#152b3e', stroke: color, 'vector-effect': 'non-scaling-stroke', 'stroke-width': selected ? 2 : 1 }));
+    if (object.media.surface === 'floor') {
+      group.append(svg('image', { x: 0, y: 0, width: w, height: h, ...(poster ? { href: poster } : {}),
+        preserveAspectRatio: 'xMidYMid meet', 'data-media-frame': object.media.id, 'pointer-events': 'none' }));
+    } else {
+      group.append(svg('path', { d: 'M0 ' + (h + 140) + 'V' + h + 'H' + w + 'v140', stroke: '#427396', 'stroke-width': 1.5, fill: 'none', 'vector-effect': 'non-scaling-stroke' }));
+    }
   } else if (kind === 'rect' || kind === 'circle') {
-    const paint = { fill: object.layer === 'hvac' ? 'url(#hvac-hatch)' : object.fill ?? 'none', stroke: color, 'stroke-width': selected ? 2 : 1, 'vector-effect': 'non-scaling-stroke' };
+    const paint = { fill: object.layer === 'hvac' ? 'url(#hvac-hatch)' : object.fill ?? 'none', stroke: color, 'stroke-width': selected ? 2 : 1, 'vector-effect': 'non-scaling-stroke', 'pointer-events': 'all' };
     if (kind === 'rect') group.append(svg('rect', { x: 0, y: 0, width: w, height: h, rx: 35, ...paint }));
     else group.append(svg('ellipse', { cx: w / 2, cy: h / 2, rx: w / 2, ry: h / 2, ...paint }));
     if (object.equipment?.ref.startsWith('STP-')) {

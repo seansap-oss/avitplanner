@@ -1,6 +1,6 @@
 # Project status
 
-Application v0.4.0 is the Stage 4 local release candidate. It runs at http://127.0.0.1:4173/ using the same browser storage for earlier local drawings and the same local SQLite location for shared projects. The current and prior application bundles are retained locally. GitHub and hosting are unchanged.
+Application v0.5.0 is the local workspace and media update at http://127.0.0.1:4173/. Earlier drawings and the local team database use the same storage. GitHub contains v0.4.0. The Vercel project is linked and awaits a deployment decision.
 
 | Requirement | Delivered | Open work |
 |---|---|---|
@@ -17,5 +17,6 @@ Application v0.4.0 is the Stage 4 local release candidate. It runs at http://127
 | Site directory | Project number, manager, discipline contacts, access instructions, work hours, schematic site points and map link. | Owner-supplied contact and site details. |
 | F16–F18 | Existing equipment status, schedules, JSON and DXF exports. | Installation tracking and additional imports/reports. |
 | F19 | Pilot acceptance form and report, Node release bundle and GitHub checks workflow, application rollback rehearsal, backup verification, local browser and performance checks. | Measured INA plan, owner sign-off, authorised durable host, and hosted smoke tests. |
+| Workspace and media | Windows app window, fullscreen, compact chrome, dockable panels, isolated selection, rotation and resize handles, browser-local images and video in the plan/3D model, and PNG screenshots. | Shared media storage is separate release work. |
 
 No site dimensions or proposed exits have been professionally verified. The optional INA engineering example and the pilot plan are provisional.

@@ -1,0 +1,6 @@
+@echo off
+setlocal
+pushd "%~dp0"
+powershell.exe -NoProfile -Command "$ErrorActionPreference='Stop'; $root=(Get-Location).Path; $url='http://127.0.0.1:4173/'; if (!(Test-Path (Join-Path $root 'node_modules/three/package.json'))) { throw 'Install the project dependencies with npm ci first.' }; try { $response=Invoke-RestMethod -Uri ($url + 'healthz.json') -TimeoutSec 2; if ($response.status -ne 'ready') { throw 'Server not ready' } } catch { Start-Process -FilePath (Get-Command node.exe).Source -ArgumentList 'server.mjs' -WorkingDirectory $root -WindowStyle Hidden; $ready=$false; for ($attempt=0; $attempt -lt 24 -and !$ready; $attempt++) { Start-Sleep -Milliseconds 250; try { $ready=(Invoke-RestMethod -Uri ($url + 'healthz.json') -TimeoutSec 1).status -eq 'ready' } catch {} }; if (!$ready) { throw 'AVITPlanner could not start at its local address.' } }; $edge=@((Join-Path ${env:ProgramFiles(x86)} 'Microsoft/Edge/Application/msedge.exe'),(Join-Path $env:ProgramFiles 'Microsoft/Edge/Application/msedge.exe')) | Where-Object { Test-Path -LiteralPath $_ } | Select-Object -First 1; if (!$edge) { throw 'Microsoft Edge is required for the dedicated Windows app window.' }; Start-Process -FilePath $edge -ArgumentList ('--app=' + $url),'--start-maximized'"
+if errorlevel 1 pause
+popd

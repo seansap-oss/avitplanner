@@ -1,9 +1,19 @@
 import * as THREE from 'three';
 import { OrbitControls } from '/vendor/OrbitControls.js';
 import { systems, wallPath, worldPoint } from './engineering.js';
+import { createSoftwareRenderer } from './software-viewer.js';
+import { canvasPng } from './screenshot.js';
 
-export function createViewer(container, select) {
-  const renderer = new THREE.WebGLRenderer({ antialias: true });
+export function createViewer(container, select, media) {
+  const contents = new THREE.Group();
+  const target = document.createElement('canvas');
+  let renderer;
+  try {
+    const context = target.getContext('webgl2', { antialias: true, alpha: false });
+    if (context) renderer = new THREE.WebGLRenderer({ canvas: target, context, antialias: true });
+  } catch {}
+  container.dataset.renderer = renderer ? 'webgl' : 'canvas';
+  renderer ??= createSoftwareRenderer(contents);
   renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
   renderer.domElement.tabIndex = 0;
   renderer.domElement.setAttribute('aria-label', 'Orbitable drawing model');
@@ -22,17 +32,25 @@ export function createViewer(container, select) {
   controls.maxPolarAngle = Math.PI / 2;
   controls.minDistance = 0.2;
   controls.enableDamping = false;
-  const contents = new THREE.Group();
   scene.add(contents);
   let fitted = false;
+  let videoElements = [];
+  let scheduled = false;
 
-  function render() {
-    if (!container.hidden) renderer.render(scene, camera);
+  function render(onlyFrame = false) {
+    if (container.hidden) return;
+    renderer.render(scene, camera);
+    if (onlyFrame === true || scheduled || !videoElements.some(video => !video.paused)) return;
+    scheduled = true;
+    requestAnimationFrame(() => {
+      scheduled = false;
+      render();
+    });
   }
   function resize() {
     const { clientWidth: width, clientHeight: height } = container;
     if (!width || !height) return;
-    renderer.setSize(width, height);
+    renderer.setSize(width, height, false);
     camera.aspect = width / height;
     camera.updateProjectionMatrix();
     render();
@@ -53,8 +71,10 @@ export function createViewer(container, select) {
   }
 
   function update(drawing, resolved, selected, fullWalls) {
+    videoElements = [];
     for (const child of [...contents.children]) {
       child.geometry.dispose();
+      child.material.map?.dispose();
       child.material.dispose();
       child.removeFromParent();
     }
@@ -140,6 +160,35 @@ export function createViewer(container, select) {
           }
           break;
         }
+        case 'media': {
+          const entry = media.peek(item.media.id);
+          const width = item.width * factor;
+          const wall = item.media.surface === 'wall';
+          const height = wall ? item.media.screenHeight / 1000 : item.height * factor;
+          const surface = new THREE.MeshBasicMaterial({ color: entry ? '#ffffff' : '#263c4e', side: THREE.DoubleSide });
+          if (entry) {
+            const map = entry.video ? new THREE.VideoTexture(entry.element) : new THREE.Texture(entry.element);
+            map.colorSpace = THREE.SRGBColorSpace;
+            map.needsUpdate = true;
+            surface.map = map;
+            if (entry.video) videoElements.push(entry.element);
+          }
+          const mesh = install(item, new THREE.Mesh(new THREE.PlaneGeometry(width, height), surface));
+          mesh.userData.mediaSurface = item.media.surface;
+          const center = worldPoint(item, { x: item.width / 2, y: item.height / 2 });
+          mesh.rotation.order = 'YXZ';
+          mesh.rotation.y = -item.angle * Math.PI / 180;
+          mesh.rotation.x = wall ? 0 : -Math.PI / 2;
+          mesh.position.set(center.x * factor, item.elevation / 1000 + (wall ? height / 2 : 0.015), center.y * factor);
+          if (wall) {
+            const frame = install(item, new THREE.Mesh(new THREE.BoxGeometry(width + 0.05, 0.045, 0.035),
+              material(item, '#182b3c')));
+            frame.rotation.y = mesh.rotation.y;
+            frame.position.copy(mesh.position);
+            frame.position.y -= height / 2;
+          }
+          break;
+        }
         case 'rect':
         case 'circle': {
           const height = (item.depth ?? (item.layer === 'fixtures' ? 850 : 120)) / 1000;
@@ -175,5 +224,17 @@ export function createViewer(container, select) {
     ray.setFromCamera(new THREE.Vector2((event.clientX - bounds.x) * 2 / bounds.width - 1, 1 - (event.clientY - bounds.y) * 2 / bounds.height), camera);
     select(ray.intersectObjects(contents.children, false)[0]?.object.userData.objectId);
   });
-  return { update, fit };
+  function focusMedia(id) {
+    const mesh = contents.children.find(element => element.userData.objectId === id && element.userData.mediaSurface);
+    if (!mesh) return;
+    const distance = Math.max(1.5, mesh.geometry.parameters.width * 1.65);
+    const front = new THREE.Vector3(0, 0, 1).applyQuaternion(mesh.quaternion);
+    controls.target.copy(mesh.position);
+    camera.position.copy(mesh.position).addScaledVector(front, distance);
+    if (mesh.userData.mediaSurface === 'wall') camera.position.y += distance * 0.14;
+    else camera.position.z += distance * 0.16;
+    controls.update();
+    render();
+  }
+  return { update, fit, focusMedia, render, screenshot() { render(true); return canvasPng(renderer.domElement); } };
 }

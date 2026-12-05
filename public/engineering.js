@@ -11,6 +11,7 @@ export const systems = [
 ];
 
 export const engineeringLayers = [
+  { id: 'media', name: 'Images & display screens', color: '#427396', views: ['plan', 'ceiling'], category: 'Documentation' },
   { id: 'notes', name: 'Pins & sticky notes', color: '#ab7618', views: ['plan', 'ceiling'], category: 'Documentation' },
   { id: 'site', name: 'Columns, stairs & plan elements', color: '#596779', views: ['plan', 'ceiling'] },
   { id: 'structural', name: 'Truss & suspension', color: '#8f6910', views: ['ceiling'] },

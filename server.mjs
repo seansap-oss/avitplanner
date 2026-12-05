@@ -34,6 +34,7 @@ const pagePolicy = [
   "script-src 'self' 'sha256-" + importHash + "'",
   "style-src 'self' 'unsafe-inline'",
   "img-src 'self' data: blob:",
+  "media-src 'self' blob:",
   "connect-src 'self'",
   "object-src 'none'",
   "frame-ancestors 'none'",

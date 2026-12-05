@@ -28,6 +28,8 @@ A team backup includes database records and a manifest. Verification checks the 
 
 Keep browser-local drawings by exporting native JSON backups from the app. The server's SQLite backup covers shared projects. Store backups with the same access controls as the live database.
 
+From v0.5.0, native local exports include attached images and video. To reopen a media-bearing project, use v0.5.0 or newer. An older application release can still use compatible shared SQLite data, or a local drawing exported before media was added.
+
 To rehearse recovery, start the app against the new data directory on a separate loopback port and inspect the restored project while signed in. For a live switch, stop writes, take and verify a fresh backup, then restart the service with `AVITPLANNER_DATA_DIR` set to the verified data directory. Keep the public origin and browser address unchanged. Retain the old data directory. Before switching back, account for any writes made after the cutover.
 
 To roll back application code, unpack the previous source bundle in a separate release directory, run its pinned install, and start it against a verified recovery copy first. Confirm the health response for v0.4.0 or newer, the release version, sign-in, and drawing access. Switch the service's application directory after verifying compatibility. Keep the same public origin.
