@@ -64,6 +64,18 @@ test('team project isolation, invitation scope, append-only branches, note repli
   await owner(path + '/directory', { method: 'PUT', body: { directory, version: 0 } });
   await owner(path + '/directory', { method: 'PUT', body: { directory, version: 0 }, expected: 409 });
   assert.equal((await reviewer(path)).directory.number, 'INA-101');
+  const update = { discipline: 'AV', status: 'In progress', percent: 45, due: '2026-12-15', note: 'Speaker positions surveyed', visibility: 'team' };
+  await editor(path + '/progress', { method: 'POST', body: { ...update, discipline: 'IT' }, expected: 403 });
+  await reviewer(path + '/progress', { method: 'POST', body: update, expected: 403 });
+  await outsider(path + '/progress', { expected: 404 });
+  await editor(path + '/progress', { method: 'POST', body: update });
+  assert.equal((await owner(path + '/progress')).latest[0].percent, 45);
+  assert.equal((await reviewer(path + '/progress')).recent.length, 0);
+  await owner(path + '/progress', { method: 'POST', body: { ...update, percent: 60, visibility: 'reviewers' } });
+  assert.deepEqual((await reviewer(path + '/progress')).recent.map(entry => entry.percent), [60]);
+  await owner(path + '/progress', { method: 'POST', body: { ...update, percent: 65 } });
+  assert.equal((await reviewer(path + '/progress')).recent.length, 0);
+  assert.equal((await owner(path + '/progress')).recent.length, 3);
   const { id: note } = await reviewer(path + '/notes', { method: 'POST', body: { color: 'blue', type: 'pin', category: 'AV', body: 'Review location', anchor: { x: 120, y: 300 } } });
   const { id: message } = await editor(path + '/messages', { method: 'POST', body: { channel: 'AV', body: 'Please check 👍', note } });
   await reviewer(path + '/messages', { method: 'POST', body: { channel: 'AV', body: 'Will do', note, parent: message } });

@@ -25,6 +25,14 @@ On Windows, **Open AVITPlanner.cmd** opens the same address in a separate Micros
 - **3D** shows the same objects and elevation values. Drag to orbit, use **Top** to look down, and select objects to inspect them. Full walls can be toggled.
 - The **CAD exchange** menu beside Import supports ASCII DXF linework. It imports supported entities into a new or current drawing and exports the visible 2D geometry. Exchange does not carry native equipment IDs, version history, relationships or other semantic metadata. Use the native backup format for those.
 
+## Stage and AV production
+
+Open **Project → Open stage production example** for an editable event hall with a stage, runway, ramp, LED wall, PA, curved truss and audience seating. The example opens separately from the current drawing. Search **Assets** for production equipment and use its layer to control visibility.
+
+- In **Shapes**, choose **Curved truss** and pick the start, a point on the arc, and the end. **Invert curve** mirrors the arc and updates attached fixtures. **Create offset truss** follows a selected wall.
+- Select a lighting fixture to set colour, brightness, pan, tilt, beam angle and reach. Select a projector to set throw ratio, image proportions and distance. **Aim on plan** sets the aim from a position you choose. Select an LED wall or projector to preview a test pattern or choose a locally inserted image or video.
+- Choose **3D → Audience** for an eye-level preview. Use **Shapes → Set audience viewpoint** to pick where to stand and look. Toggle **Effects** to show or hide preview beams and haze.
+
 ## Save and recover
 
 Use **Undo** and **Redo** for recent edits. Use **Save checkpoint** and **Versions** for named drawing history that survives a reload. A restore first saves the current draft. **Export backup** saves a drawing and its checkpoints together.
@@ -35,6 +43,7 @@ Use **Undo** and **Redo** for recent edits. Use **Save checkpoint** and **Versio
 - Owners and editors work in personal copies. Edits autosave to new numbered versions. Use **Versions** to view a previous version, start a working copy, compare a version to its parent, submit it for review, or issue a read-only snapshot. Reviewers can discuss and annotate drawings.
 - Drag the grip at the top of the tool palette to move it. Use the **T** menu to choose horizontal, vertical, curved, reverse-curved, vertical-curved or wave text. Click a shape to attach the text. Select the text to resize it with its handle or use **Style text** to edit width, wrapping, size and colour. Select a box or ellipse to lock its proportions or apply the golden ratio.
 - Use **Pin** or **Sticky note** in the palette. Team notes are shared across the project. Click a pin to open its discussion. **Chat** has discipline channels, replies, and emoji reactions.
+- Open **Project progress** to record status, percentage, target date and an update by discipline. Owners and project-management editors can post across disciplines. Other editors post for their assigned discipline. Choose **Share with invited reviewers** to publish that update. The latest **Team only** update hides the discipline from reviewers. Use **Open chat** on a card for discussion or **Export progress CSV** for reporting.
 - Use the project name menu to open **Project directory & site map**. Enter the project number, manager, discipline contacts, hours and access instructions. The site sketch is schematic. Add site points or link an external map.
 
 Open **Project → Pilot acceptance review** to record source evidence, dimensions, circulation and exit review, engineering coordination, and owner sign-off. The saved review can be exported. The supplied INA plan remains provisional.

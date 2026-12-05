@@ -1,0 +1,11 @@
+.git/
+.vercel/
+node_modules/
+dist/
+.avitplanner-data/
+.agents/
+.codex/
+.aws/
+.env*
+references/
+*.local.log

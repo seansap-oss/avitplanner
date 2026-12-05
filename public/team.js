@@ -4,8 +4,8 @@ import { completeLayerCatalogue } from './engineering.js';
 import { isoNow, uid } from './model.js';
 import { displayColor, noteColors } from './markups.js';
 import { acceptanceReport, reviewChecks, reviewStatuses, validatePilotReview } from './pilot-review.js';
+import { currentProgress, progressCsv, progressDisciplines, progressInput, progressStatuses, teamDisciplines as disciplines } from './progress.js';
 
-const disciplines = ['General', 'Project management', 'Architecture', 'Civil', 'AV', 'IT', 'LED', 'Electrical', 'HVAC', 'Site', 'Review'];
 const emojis = ['👍', '✅', '👀', '🎉', '❤️', '🔧'];
 const roleOptions = [['editor', 'Editor'], ['reviewer', 'Reviewer']];
 const choiceList = values => values.map(value => [value, value]);
@@ -34,6 +34,8 @@ export function createTeam(hooks) {
   let list = [];
   let notes = [];
   let messages = [];
+  let progress = { latest: [], recent: [] };
+  let progressDiscipline = 'AV';
   let parent = '';
   let threadNote = '';
   let channel = 'General';
@@ -42,6 +44,7 @@ export function createTeam(hooks) {
   let mappedPoint = null;
   let authMode = 'login';
   let hosted = false;
+  let browserOnly = false;
   let emailInvites = false;
   let pendingInvitation = '';
   let invite = null;
@@ -231,6 +234,19 @@ export function createTeam(hooks) {
       parent = '';
       threadNote = '';
     }
+    if (next === 'progress') {
+      if (!context) {
+        const recent = hooks.local().progressLog ?? [];
+        progress = { recent, latest: currentProgress(recent) };
+      } else {
+        const initial = context;
+        progress = { latest: [], recent: [] };
+        const report = await api(prefix(initial) + '/progress');
+        if (context !== initial || tab !== 'progress') return;
+        progress = report;
+        if (initial.info.role === 'editor' && progressDisciplines.includes(initial.info.discipline)) progressDiscipline = initial.info.discipline;
+      }
+    }
     render();
     if (next === 'projects' && user) {
       list = (await api('projects')).projects;
@@ -246,7 +262,12 @@ export function createTeam(hooks) {
     void activateTab(next).catch(error => notice(error.message, true));
   }
 
-  async function start() {
+  async function start(localDeployment = false) {
+    browserOnly = localDeployment;
+    if (browserOnly) {
+      render();
+      return;
+    }
     try {
       const session = await api('session');
       user = session.user;
@@ -273,6 +294,10 @@ export function createTeam(hooks) {
   }
 
   function projects() {
+    if (browserOnly) {
+      return page('Project workspace', 'Browser workspace',
+        '<p>Drawings and progress are saved in this browser. Shared accounts and team chat require a collaboration server. Use Export backup to move a drawing to another device.</p>');
+    }
     if (!user) {
       const register = authMode === 'register';
       return page('Team workspace', register ? 'Create your planner account' : 'Sign in to your team',
@@ -369,6 +394,43 @@ export function createTeam(hooks) {
       (notes.length ? '' : '<p>Place a note on the drawing to start a discussion.</p>') + '</div>');
   }
 
+  function progressPage() {
+    const member = context?.info;
+    const all = !member || member.role === 'owner' || (member.role === 'editor' && member.discipline === 'Project management');
+    const mine = all ? progressDisciplines : member.role === 'editor' ? progressDisciplines.filter(name => name === member.discipline) : [];
+    const summary = progress.latest.length;
+    const average = summary ? Math.round(progress.latest.reduce((sum, entry) => sum + entry.percent, 0) / summary) : 0;
+    const latest = new Map(progress.latest.map(entry => [entry.discipline, entry]));
+    const report = progressDisciplines.map(name => {
+      const row = latest.get(name);
+      if (!row && member?.role === 'reviewer') return '';
+      return '<article class="progress-card"><header><b>' + h(name) + '</b><strong>' + (row ? row.percent + '%' : '—') + '</strong></header>' +
+        (row ? '<progress max="100" value="' + row.percent + '" aria-label="' + h(name) + ' progress"></progress><span>' + h(row.status) + (row.due ? ' · Target ' + h(row.due) : '') +
+          '</span><p>' + h(row.note) + '</p><small>' + h(row.author) + ' · ' + h(date(row.createdAt)) + (member?.role === 'reviewer' ? '' : row.visibility === 'reviewers' ? ' · Shared with reviewers' : ' · Team only') + '</small>'
+          : '<span>No progress recorded</span>') +
+        '<div class="row-actions">' + (mine.includes(name) ? '<button data-progress-update="' + name + '">Update</button>' : '') +
+        (member ? '<button data-progress-discuss="' + name + '">Open chat</button>' : '') + '</div></article>';
+    }).join('');
+    const formBlock = mine.length ? '<details id="progress-editor"><summary>Post a progress update</summary>' +
+      form('team-progress', '<div class="team-fields">' +
+        choices('Discipline', 'discipline', choiceList(mine), mine.includes(progressDiscipline) ? progressDiscipline : mine[0]) +
+        choices('Status', 'status', choiceList(progressStatuses), 'In progress') +
+        label('Progress (%)', 'percent', '0', 'type="number" min="0" max="100" step="1" required') +
+        label('Target date', 'due', '', 'type="date"') +
+        (browserOnly ? '<input type="hidden" name="visibility" value="team">' :
+          choices('Visibility', 'visibility', [['team', 'Team only'], ['reviewers', 'Share with invited reviewers']], 'team')) +
+        '</div>' + (browserOnly ? '' : '<p>The latest Team-only update hides that discipline from reviewers.</p>') +
+        area('Update or blocker', 'note', '', 2000, 'required'), 'Post update') + '</details>' : '';
+    return page('Project delivery', 'Discipline progress',
+      (summary ? '<p><strong>' + average + '%</strong> average across ' + summary + ' reporting disciplines.</p>' : '<p>No progress has been published for this view.</p>') +
+      (!member ? '<p>Updates in this drawing are saved in the current browser.</p>' : '') +
+      formBlock + (summary ? '<button data-team-action="export-progress">Export progress CSV</button>' : '') +
+      '<div class="progress-grid">' + report + '</div>' +
+      (progress.recent.length ? '<details><summary>Recent updates</summary><div class="team-list">' +
+        progress.recent.map(row => '<article><b>' + h(row.discipline) + ' · ' + row.percent + '% · ' + h(row.status) + '</b><span>' +
+          h(row.author) + ' · ' + h(date(row.createdAt)) + '</span><p>' + h(row.note) + '</p></article>').join('') + '</div></details>' : ''));
+  }
+
   function pilotPage() {
     const info = context?.info;
     const directory = draftDirectory ?? info?.directory ?? hooks.local().directory ?? defaultDirectory();
@@ -416,9 +478,9 @@ export function createTeam(hooks) {
 
   function render() {
     if (!dialog.open) return;
-    const tabs = [['projects', 'Projects'], ['directory', 'Directory'], ['pilot', 'Pilot acceptance']];
+    const tabs = [['projects', 'Projects'], ['directory', 'Directory'], ['pilot', 'Pilot acceptance'], ['progress', 'Progress']];
     if (context) tabs.push(['members', 'People'], ['notes', 'Pins & notes'], ['chat', 'Chat'], ['versions', 'Versions']);
-    const content = { projects, directory: directoryPage, pilot: pilotPage, members, notes: notesPage, chat, versions };
+    const content = { projects, directory: directoryPage, pilot: pilotPage, progress: progressPage, members, notes: notesPage, chat, versions };
     if (!tabs.some(([key]) => key === tab)) tab = 'projects';
     body.innerHTML = '<nav class="team-nav" aria-label="Team workspace sections">' + tabs.map(([id, title]) =>
       '<button data-team-tab="' + id + '" aria-current="' + (tab === id ? 'page' : 'false') + '">' + h(title) + '</button>').join('') +
@@ -509,6 +571,16 @@ export function createTeam(hooks) {
         notice('Pilot review saved.');
         break;
       }
+      case 'team-progress': {
+        const entry = progressInput({ ...values, percent: Number(values.percent) });
+        progressDiscipline = entry.discipline;
+        if (context) await api(prefix(context) + '/progress', 'POST', entry);
+        else hooks.saveProgress([{ ...entry, id: uid(), author: user?.name ?? 'Local project manager', createdAt: isoNow() },
+          ...(hooks.local().progressLog ?? [])]);
+        await activateTab('progress');
+        notice('Progress update posted.');
+        break;
+      }
       case 'team-message':
         await api(prefix(context) + '/messages', 'POST', { body: values.body, channel, note: threadNote, parent });
         element.reset();
@@ -565,6 +637,17 @@ export function createTeam(hooks) {
     }
     const data = button.dataset;
     if (data.teamTab) await activateTab(data.teamTab);
+    if (data.progressUpdate) {
+      progressDiscipline = data.progressUpdate;
+      render();
+      const editor = document.querySelector('#progress-editor');
+      editor.open = true;
+      editor.querySelector('[name="percent"]').focus();
+    }
+    if (data.progressDiscuss) {
+      channel = data.progressDiscuss;
+      await activateTab('chat');
+    }
     if (data.teamOpen) { await openProject(data.teamOpen); dialog.close(); }
     if (data.teamVersion) await openVersion(data.teamVersion, false);
     if (data.teamFork) await openVersion(data.teamFork, true);
@@ -620,6 +703,15 @@ export function createTeam(hooks) {
       render();
     }
     switch (data.teamAction) {
+      case 'export-progress': {
+        const blob = URL.createObjectURL(new Blob([progressCsv(progress.latest)], { type: 'text/csv;charset=utf-8' }));
+        const link = document.createElement('a');
+        link.href = blob;
+        link.download = 'avitplanner-progress.csv';
+        link.click();
+        setTimeout(() => URL.revokeObjectURL(blob), 1000);
+        break;
+      }
       case 'export-pilot': {
         const current = context?.project ?? hooks.local();
         const folder = context?.base.number ?? current.revisions.at(-1)?.number ?? 0;
@@ -638,7 +730,7 @@ export function createTeam(hooks) {
       case 'logout': await leave(); await api('session', 'DELETE'); user = null; list = []; await activateTab('projects'); break;
       case 'share': {
         const local = hooks.local();
-        const info = await api('projects', 'POST', { name: local.name, building: local.building, floor: local.floor, drawing: local.drawing, directory: local.directory });
+        const info = await api('projects', 'POST', { name: local.name, building: local.building, floor: local.floor, drawing: local.drawing, directory: local.directory, progressLog: local.progressLog });
         await openProject(info.id);
         dialog.close();
         break;

@@ -2,11 +2,12 @@ import { createHash, randomBytes, randomUUID, scryptSync, timingSafeEqual } from
 import { DatabaseSync } from 'node:sqlite';
 import { validateDrawing } from './public/model.js';
 import { validatePilotReview } from './public/pilot-review.js';
+import { currentProgress, progressInput, teamDisciplines } from './public/progress.js';
 
 const roles = new Set(['editor', 'reviewer']);
 const colors = new Set(['amber', 'blue', 'green', 'rose', 'violet']);
 const icons = new Set(['👍', '✅', '👀', '🎉', '❤️', '🔧']);
-const disciplines = new Set(['Project management', 'Architecture', 'Civil', 'AV', 'IT', 'LED', 'Electrical', 'HVAC', 'Site', 'Review', 'General']);
+const disciplines = new Set(teamDisciplines);
 const sessionAge = 7 * 86400;
 const stamp = () => new Date().toISOString();
 const randomToken = () => randomBytes(32).toString('base64url');
@@ -40,6 +41,12 @@ function drawingJson(drawing) {
     validateDrawing(drawing);
   } catch (error) {
     throw new ApiError(400, error.message);
+  }
+  if (drawing.objects.some(item => item.kind === 'media' || item.production?.media)) {
+    throw new ApiError(400, 'This drawing contains browser-local media. Share a working copy after removing the media from that copy.');
+  }
+  if (drawing.objects.some(item => item.kind === 'media')) {
+    throw new ApiError(400, 'This drawing contains browser-local media. Share a working copy after removing the media from that copy.');
   }
   return JSON.stringify(drawing);
 }
@@ -128,6 +135,18 @@ export function createCollaboration(databasePath, { hosted = false, sendInvitati
       project_id TEXT NOT NULL REFERENCES projects(id), user_id TEXT NOT NULL REFERENCES users(id),
       action TEXT NOT NULL, detail TEXT NOT NULL, created_at TEXT NOT NULL
     );
+    CREATE TABLE IF NOT EXISTS progress_updates (
+      sequence INTEGER PRIMARY KEY, id TEXT NOT NULL UNIQUE,
+      project_id TEXT NOT NULL REFERENCES projects(id), author_id TEXT NOT NULL REFERENCES users(id),
+      discipline TEXT NOT NULL, status TEXT NOT NULL, percent INTEGER NOT NULL CHECK(percent BETWEEN 0 AND 100),
+      visibility TEXT NOT NULL CHECK(visibility IN ('team', 'reviewers')), note TEXT NOT NULL, due TEXT NOT NULL,
+      created_at TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS progress_scope ON progress_updates(project_id, discipline, sequence DESC);
+    CREATE TRIGGER IF NOT EXISTS progress_no_update BEFORE UPDATE ON progress_updates
+      BEGIN SELECT RAISE(ABORT, 'Progress entries are immutable'); END;
+    CREATE TRIGGER IF NOT EXISTS progress_no_delete BEFORE DELETE ON progress_updates
+      BEGIN SELECT RAISE(ABORT, 'Progress entries are immutable'); END;
     CREATE TRIGGER IF NOT EXISTS audit_no_update BEFORE UPDATE ON audit
       BEGIN SELECT RAISE(ABORT, 'Audit events are immutable'); END;
     CREATE TRIGGER IF NOT EXISTS audit_no_delete BEFORE DELETE ON audit
@@ -250,6 +269,14 @@ export function createCollaboration(databasePath, { hosted = false, sendInvitati
       directory: JSON.parse(record.directory), directoryVersion: record.directory_version, members, revisions };
   }
 
+  function appendProgress(project, user, update) {
+    const entry = randomUUID();
+    write('INSERT INTO progress_updates(id,project_id,author_id,discipline,status,percent,visibility,note,due,created_at) VALUES(?,?,?,?,?,?,?,?,?,?)',
+      entry, project, user.id, update.discipline, update.status, update.percent, update.visibility, update.note, update.due, stamp());
+    audit(project, user.id, 'progress-update', entry);
+    return entry;
+  }
+
   function noteInfo(project, note) {
     if (!note) return null;
     const row = one('SELECT id FROM notes WHERE project_id=? AND id=?', project, note);
@@ -307,17 +334,40 @@ export function createCollaboration(databasePath, { hosted = false, sendInvitati
     if (!project && method === 'POST') {
       const content = drawingJson(body.drawing);
       const projectId = randomUUID();
+      let recent = [];
+      if (body.progressLog !== undefined) {
+        if (!Array.isArray(body.progressLog) || body.progressLog.length > 150) throw new ApiError(400, 'Share up to 150 recent progress updates at a time.');
+        try { recent = body.progressLog.map(progressInput).reverse(); } catch (error) { throw new ApiError(400, error.message); }
+      }
       return transaction(() => {
         write('INSERT INTO projects(id,name,building,floor,directory) VALUES(?,?,?,?,?)', projectId, text(body.name, 150, true),
           text(body.building, 150, true), text(body.floor, 150, true), JSON.stringify(directory(body.directory ?? defaultDirectory())));
         write('INSERT INTO members VALUES(?,?,?,?)', projectId, user.id, 'owner', 'Project management');
         appendRevision(projectId, user, { visibility: 'issued', label: 'Initial shared drawing', content });
+        for (const update of recent) appendProgress(projectId, user, update);
         return projectInfo(projectId, user, { role: 'owner', discipline: 'Project management' });
       });
     }
     if (!id(project)) throw new ApiError(404, 'Project unavailable.');
     const member = requireMember(project, user);
     if (!section && method === 'GET') return projectInfo(project, user, member);
+    if (section === 'progress' && !target && method === 'GET') {
+      const columns = 'p.id,p.discipline,p.status,p.percent,p.visibility,p.note,p.due,p.created_at AS createdAt,u.name AS author';
+      const scope = member.role === 'reviewer' ? " AND p.visibility='reviewers' AND (SELECT q.visibility FROM progress_updates q WHERE q.project_id=p.project_id AND q.discipline=p.discipline ORDER BY q.sequence DESC LIMIT 1)='reviewers'" : '';
+      const base = ' FROM progress_updates p JOIN users u ON u.id=p.author_id WHERE p.project_id=?' + scope;
+      const recent = all('SELECT ' + columns + base + ' ORDER BY p.sequence DESC LIMIT 150', project);
+      const latest = all('SELECT ' + columns + base + ' AND p.sequence=(SELECT MAX(q.sequence) FROM progress_updates q WHERE q.project_id=p.project_id AND q.discipline=p.discipline' +
+        ')', project);
+      return { latest: currentProgress(latest), recent };
+    }
+    if (section === 'progress' && !target && method === 'POST') {
+      requireMember(project, user, 'edit');
+      let update;
+      try { update = progressInput(body); } catch (error) { throw new ApiError(400, error.message); }
+      const managesAll = member.role === 'owner' || member.discipline === 'Project management';
+      if (!managesAll && member.discipline !== update.discipline) throw new ApiError(403, 'Post updates for your assigned discipline.');
+      return transaction(() => ({ id: appendProgress(project, user, update) }));
+    }
     if (section === 'directory' && method === 'PUT' && !target) {
       requireMember(project, user, 'owner');
       const next = directory(body.directory);

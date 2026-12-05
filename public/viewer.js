@@ -3,6 +3,8 @@ import { OrbitControls } from '/vendor/OrbitControls.js';
 import { systems, wallPath, worldPoint } from './engineering.js';
 import { createSoftwareRenderer } from './software-viewer.js';
 import { canvasPng } from './screenshot.js';
+import { drawProductionFixture } from './production-view.js';
+import { productionSettings } from './production.js';
 
 export function createViewer(container, select, media) {
   const contents = new THREE.Group();
@@ -35,6 +37,7 @@ export function createViewer(container, select, media) {
   scene.add(contents);
   let fitted = false;
   let videoElements = [];
+  let lastDrawing = null;
   let scheduled = false;
 
   function render(onlyFrame = false) {
@@ -70,7 +73,8 @@ export function createViewer(container, select, media) {
     render();
   }
 
-  function update(drawing, resolved, selected, fullWalls) {
+  function update(drawing, resolved, selected, fullWalls, effects = true) {
+    lastDrawing = drawing;
     videoElements = [];
     for (const child of [...contents.children]) {
       child.geometry.dispose();
@@ -97,6 +101,34 @@ export function createViewer(container, select, media) {
     }
     function path(item, points, thickness, bottom, height, color) {
       for (let index = 1; index < points.length; index++) box(item, points[index - 1], points[index], thickness, bottom, height, color);
+    }
+    function lattice(item, color) {
+      const points = item.centerline;
+      const thickness = item.width / 1000;
+      const height = (item.depth ?? 180) / 1000;
+      const wire = Math.min(0.045, thickness * 0.2);
+      const bar = (a, b) => {
+        if (a.distanceToSquared(b) < 1e-8) return;
+        const beam = install(item, new THREE.Mesh(new THREE.BoxGeometry(a.distanceTo(b), wire, wire), material(item, color)));
+        beam.position.copy(a).add(b).multiplyScalar(0.5);
+        beam.quaternion.setFromUnitVectors(new THREE.Vector3(1, 0, 0), b.clone().sub(a).normalize());
+      };
+      for (let index = 1; index < points.length; index++) {
+        const [a, b] = [points[index - 1], points[index]];
+        const dx = (b.x - a.x) * factor, dz = (b.y - a.y) * factor;
+        const length = Math.hypot(dx, dz);
+        if (!length) continue;
+        const at = (t, side, top) => new THREE.Vector3(a.x * factor + dx * t - dz / length * thickness * side / 2,
+          item.elevation / 1000 + height * top, a.y * factor + dz * t + dx / length * thickness * side / 2);
+        const segments = Math.max(1, Math.min(30, Math.ceil(length / 0.48)));
+        for (const side of [-1, 1]) {
+          bar(at(0, side, 0), at(1, side, 0));
+          bar(at(0, side, 1), at(1, side, 1));
+          for (let segment = 0; segment < segments; segment++) bar(at(segment / segments, side, segment % 2), at((segment + 1) / segments, side, (segment + 1) % 2));
+        }
+        bar(at(0, -1, 1), at(0, 1, 1));
+        if (index === points.length - 1) bar(at(1, -1, 1), at(1, 1, 1));
+      }
     }
     const openings = Map.groupBy(drawing.objects.filter(item => ['door', 'window'].includes(item.kind) && layers.get(item.layer)?.visible), item => item.parent);
     for (const item of resolved.values()) {
@@ -139,7 +171,7 @@ export function createViewer(container, select, media) {
           path(item, wallPath(item), (item.thickness ?? 180) * factor, (item.elevation ?? 0) / 1000, fullWalls ? (item.depth ?? 3000) / 1000 : 0.85, layerColor);
           break;
         case 'truss':
-          path(item, item.centerline, item.width / 1000, item.elevation / 1000, (item.depth ?? 180) / 1000, layerColor);
+          lattice(item, layerColor);
           break;
         case 'path': {
           const points = item.nodes.map(point => worldPoint(item, point));
@@ -194,13 +226,16 @@ export function createViewer(container, select, media) {
           const height = (item.depth ?? (item.layer === 'fixtures' ? 850 : 120)) / 1000;
           const horizontal = item.width * factor;
           const vertical = item.height * factor;
+          const center = worldPoint(item, { x: item.width / 2, y: item.height / 2 });
+          const elevation = (item.elevation ?? (item.layer === 'ceiling' ? 2700 : 0)) / 1000;
+          if (productionSettings(item) && drawProductionFixture({ item, base: new THREE.Vector3(center.x * factor, elevation, center.y * factor),
+            yaw: -item.angle * Math.PI / 180, width: horizontal, length: vertical, height, install, solid: material, media, videos: videoElements, effects })) break;
           const geometry = item.kind === 'rect' ? new THREE.BoxGeometry(horizontal, height, vertical)
             : new THREE.CylinderGeometry(horizontal / 2, horizontal / 2, height, 20).scale(1, 1, vertical / horizontal);
           const mesh = install(item, new THREE.Mesh(geometry, material(item, item.fill ?? layerColor)));
-          const center = worldPoint(item, { x: item.width / 2, y: item.height / 2 });
           mesh.rotation.y = -item.angle * Math.PI / 180;
           mesh.rotation.x = (item.equipment?.tilt ?? 0) * Math.PI / 180;
-          mesh.position.set(center.x * factor, (item.elevation ?? (item.layer === 'ceiling' ? 2700 : 0)) / 1000 + height / 2, center.y * factor);
+          mesh.position.set(center.x * factor, elevation + height / 2, center.y * factor);
           break;
         }
       }
@@ -236,5 +271,25 @@ export function createViewer(container, select, media) {
     controls.update();
     render();
   }
-  return { update, fit, focusMedia, render, screenshot() { render(true); return canvasPng(renderer.domElement); } };
+  function audience(viewpoint) {
+    if (!lastDrawing) return;
+    const factor = (lastDrawing.scale?.factor ?? 1) / 1000;
+    if (viewpoint) {
+      camera.position.set(viewpoint.from.x * factor, 1.65, viewpoint.from.y * factor);
+      controls.target.set(viewpoint.to.x * factor, 1.65, viewpoint.to.y * factor);
+    } else {
+      const stage = lastDrawing.objects.filter(item => productionSettings(item)?.profile === 'deck')
+        .sort((a, b) => b.width - a.width)[0];
+      const focus = stage ? worldPoint(stage, { x: stage.width / 2, y: stage.height * 0.32 }) : {
+        x: controls.target.x / factor, y: controls.target.z / factor
+      };
+      const heading = (stage?.angle ?? 0) * Math.PI / 180;
+      const distance = Math.max(4.5, stage ? stage.width * factor * 1.05 : 6);
+      controls.target.set(focus.x * factor, 1.49, focus.y * factor);
+      camera.position.set(focus.x * factor - Math.sin(heading) * distance, 1.65, focus.y * factor + Math.cos(heading) * distance);
+    }
+    controls.update();
+    render();
+  }
+  return { update, fit, focusMedia, audience, render, screenshot() { render(true); return canvasPng(renderer.domElement); } };
 }

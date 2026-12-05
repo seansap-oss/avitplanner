@@ -1,6 +1,7 @@
 import { calibratedLength, doorAnchor, mmText } from './model.js';
 import { circularArc, systems } from './engineering.js';
 import { displayColor, labelPath, resolveAnchor, wrapText } from './markups.js';
+import { beamGeometry, productionSettings } from './production.js';
 
 const paths = {
   select: 'M4 3l14 10-7 1-3 6z', pan: 'M8 12V6a1.5 1.5 0 0 1 3 0v5-7a1.5 1.5 0 0 1 3 0v7-5a1.5 1.5 0 0 1 3 0v6-3a1.5 1.5 0 0 1 3 0v7a5 5 0 0 1-5 5h-2c-2 0-3-1-4-3l-4-5a1.5 1.5 0 0 1 2-2l2 2',
@@ -26,7 +27,17 @@ const paths = {
   fullscreen: 'M3 9V3h6m6 0h6v6m0 6v6h-6m-6 0H3v-6',
   layout: 'M3 4h18v16H3zM8 4v16m8-16v16M11 10h2m-2 4h2',
   media: 'M3 4h18v13H3zm7 4 4 2.5-4 2.5zm-1 12h6',
-  camera: 'M3 7h4l2-3h6l2 3h4v13H3zm13 6.5a4 4 0 1 1-8 0 4 4 0 0 1 8 0'
+  camera: 'M3 7h4l2-3h6l2 3h4v13H3zm13 6.5a4 4 0 1 1-8 0 4 4 0 0 1 8 0',
+  progress: 'M3 20h18M6 17v-4m6 4V9m6 8V4M4 8l5-3 4 1 6-4',
+  screen: 'M3 4h18v13H3zm5 16h8m-4-3v3',
+  light: 'M7 5h10v8H7zm3 8-3 7m7-7 3 7m-5-7v8',
+  speaker: 'M7 3h10v18H7zm7 12a2 2 0 1 1-4 0 2 2 0 0 1 4 0M10 7h4',
+  deck: 'M3 8h18v8H3zm2 8v4m14-4v4M8 8v8m8-8v8',
+  ramp: 'M3 18h18V7zm6 0v2m10-2v2',
+  projector: 'M3 7h18v11H3zm10 5a2 2 0 1 1-4 0 2 2 0 0 1 4 0m4 0h2',
+  rack: 'M5 4h14v16H5zm3 5h8m-8 5h8',
+  fog: 'M3 11h10v7H3zm12 2c4-1 4-4 6-4m-6 6c3-1 5 0 7-2',
+  computer: 'M4 4h16v12H4zm5 16h6m-3-4v4'
 };
 
 export const icon = name => '<svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round"><path d="' + (paths[name] ?? paths.more) + '"/></svg>';
@@ -140,9 +151,26 @@ export function renderObject(object, layer, byId, drawing, unit, selected, poste
       group.append(svg('path', { d: 'M0 ' + (h + 140) + 'V' + h + 'H' + w + 'v140', stroke: '#427396', 'stroke-width': 1.5, fill: 'none', 'vector-effect': 'non-scaling-stroke' }));
     }
   } else if (kind === 'rect' || kind === 'circle') {
-    const paint = { fill: object.layer === 'hvac' ? 'url(#hvac-hatch)' : object.fill ?? 'none', stroke: color, 'stroke-width': selected ? 2 : 1, 'vector-effect': 'non-scaling-stroke', 'pointer-events': 'all' };
+    const profile = productionSettings(object)?.profile;
+    const fill = ({ deck: '#7688a0', ramp: '#a3b3c6', screen: '#263b56', curtain: '#435470', speaker: '#89a2b9', array: '#526b82', light: '#ffdfba' })[profile];
+    const paint = { fill: object.layer === 'hvac' ? 'url(#hvac-hatch)' : object.fill ?? fill ?? 'none', stroke: color, 'stroke-width': selected ? 2 : 1, 'vector-effect': 'non-scaling-stroke', 'pointer-events': 'all' };
     if (kind === 'rect') group.append(svg('rect', { x: 0, y: 0, width: w, height: h, rx: 35, ...paint }));
     else group.append(svg('ellipse', { cx: w / 2, cy: h / 2, rx: w / 2, ry: h / 2, ...paint }));
+    if (profile && object.layer.startsWith('stage-')) {
+      const mark = ({ ramp: '▲', screen: '▤', speaker: '◉', array: '▦', light: '✦', fog: '≈', projector: '▷', rack: '▥', computer: '▣' })[profile];
+      if (mark) group.append(svg('text', { x: w / 2, y: h / 2, 'dominant-baseline': 'middle', 'text-anchor': 'middle',
+        'font-size': Math.max(50, Math.min(Math.min(h, w) * 0.6, 520)), fill: ['array', 'screen'].includes(profile) ? '#e6f4ff' : '#2a4258', 'pointer-events': 'none' }, mark));
+    }
+    if (selected && ['projector', 'light'].includes(profile)) {
+      const beam = beamGeometry(object);
+      if (beam?.settings.enabled) {
+        const theta = beam.settings.pan * Math.PI / 180;
+        const extent = beam.distance / (drawing.scale?.factor ?? 1) * Math.cos(beam.settings.tilt * Math.PI / 180);
+        const span = beam.width / (drawing.scale?.factor ?? 1) * 0.5;
+        group.append(svg('polygon', { points: '0,0 ' + extent + ',' + -span + ' ' + extent + ',' + span, transform: 'translate(' + (w / 2) + ' ' + (h / 2) + ') rotate(' + (theta * 180 / Math.PI) + ')',
+          fill: beam.settings.color, 'fill-opacity': 0.14, stroke: beam.settings.color, 'stroke-width': 1.2, 'vector-effect': 'non-scaling-stroke', 'pointer-events': 'none' }));
+      }
+    }
     if (object.equipment?.ref.startsWith('STP-')) {
       for (let step = 1; step < 8; step++) line(0, h * step / 8, w, h * step / 8, { 'stroke-width': 1, 'vector-effect': 'non-scaling-stroke' });
     }

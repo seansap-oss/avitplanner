@@ -30,3 +30,17 @@ Initial planning handoff only; no implementation or tests.
 - Added verified SQLite backup and restoration with session and invitation invalidation, a prior-version bundle, and a recovery guide.
 - Eighteen automated tests passed, and the dependency advisory check reported no findings. Edge and Chrome passed release checks for the review report, content security policy, WebGL, tablet viewport, zoom and a synthetic 1,289-object plan.
 - A populated test database was backed up and verified. The prior app release opened the restored project after a fresh sign-in and read its revisions, notes and chat. The live database was backed up separately and preserved. Hosted validation and site acceptance remain open.
+
+## v0.5.0 · Workspace and media
+
+- Added the Windows app launcher, fullscreen, compact layout, movable and resizable panels, edge docking, collapse and layout reset.
+- Added isolated object selection, rotation and resize handles. Background zones are edited through Select zones. Existing engineering attachments retain their constraints.
+- Added browser-local media placement, portable media backup, 3D wall display playback and software projection fallback, plus PNG screenshot download and device sharing controls.
+- Twenty-one automated tests passed. Edge covered fullscreen, panel positions and sizes, object isolation, rotations, video placement and playback with WebGL enabled and disabled, PNG exports, reload and portable media recovery. Chrome verified imported image pixels in a PNG and compact mobile panels. The earlier team collaboration browser sequence also passed.
+
+## v0.6.0 · Stage production and project progress
+
+- Added 48 production symbols with editable plan geometry and 3D previews, covering stage and runway, lighting, projection and LED, sound, atmospherics, and IT/control equipment.
+- Added free circular trusses with inversion, mounted fixtures that follow the truss, fixture aiming and optics, and an editable stage example with an eye-level audience view.
+- Added discipline progress, links to team chat, retained history, CSV reports and publication to invited reviewers.
+- Twenty-four automated tests passed. Edge checks covered the stage example, audience view, WebGL and software rendering, screenshot capture, truss inversion, projector placement and report persistence and export. API tests covered posting permissions and reviewer visibility.

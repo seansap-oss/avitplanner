@@ -1,5 +1,6 @@
 import { circularArc, completeLayerCatalogue, containments, routeStatuses, systems } from './engineering.js';
 import { textStyles } from './markups.js';
+import { validProduction } from './production.js';
 
 export const SCHEMA = 1;
 export const STORAGE_KEY = 'avitplanner.workspace.v1';
@@ -132,6 +133,7 @@ export function validateDrawing(drawing) {
     if (object.kind === 'path' && (!Array.isArray(object.nodes) || object.nodes.length < 2 || !object.nodes.every(validNode) || typeof object.closed !== 'boolean')) throw new Error('Invalid linework');
     if (['elevation', 'depth', 'mountDrop', 'offset', 'sill'].some(key => key in object && !validNumber(object[key]))) throw new Error('Invalid elevation or offset');
     if (object.equipment && (!['rect', 'circle'].includes(object.kind) || !validEquipment(object.equipment))) throw new Error('Invalid equipment');
+    if (object.production && (!object.equipment || !validProduction(object.production))) throw new Error('Invalid production configuration');
     if (object.mount && (!object.equipment || objects.get(object.mount)?.kind !== 'truss' || !validNumber(object.mountAt) || object.mountAt < 0 || object.mountAt > 1)) throw new Error('Invalid truss mount');
     if (object.kind === 'route') {
       if (!Array.isArray(object.nodes) || object.nodes.length < 2 || !object.nodes.every(validNode) ||
@@ -142,6 +144,7 @@ export function validateDrawing(drawing) {
     if (object.kind === 'truss') {
       if (!validNumber(object.width) || object.width <= 0 || !validNumber(object.offset) || !validNumber(object.elevation) ||
           (object.wall ? !['wall', 'arc'].includes(objects.get(object.wall)?.kind) : !Array.isArray(object.nodes) || object.nodes.length < 2 || !object.nodes.every(validNode))) throw new Error('Invalid truss');
+      if (object.curve && (!validNode(object.curve.end) || !validNode(object.curve.bend) || !circularArc(object.curve.end, object.curve.bend))) throw new Error('Invalid truss arc');
     }
   }
   if (drawing.symbols !== undefined && (!Array.isArray(drawing.symbols) || !drawing.symbols.every(symbol => symbol && validText(symbol.name) && validText(symbol.category) && validText(symbol.code) &&

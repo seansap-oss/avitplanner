@@ -1,3 +1,5 @@
+import { productionLibrary, stageLayers } from './production.js';
+
 export const systems = [
   { id: 'signal', name: 'AV signal', color: '#7547bb', dash: '10 4' },
   { id: 'data', name: 'Data / network', color: '#1765b0', dash: '4 4' },
@@ -11,6 +13,7 @@ export const systems = [
 ];
 
 export const engineeringLayers = [
+  ...stageLayers,
   { id: 'media', name: 'Images & display screens', color: '#427396', views: ['plan', 'ceiling'], category: 'Documentation' },
   { id: 'notes', name: 'Pins & sticky notes', color: '#ab7618', views: ['plan', 'ceiling'], category: 'Documentation' },
   { id: 'site', name: 'Columns, stairs & plan elements', color: '#596779', views: ['plan', 'ceiling'] },
@@ -51,7 +54,8 @@ export const library = [
   symbol('UPS', 'UPS unit', 'Electrical & ceiling', 'ups', 440, 560, 0, 240),
   symbol('AC', 'HVAC cassette', 'HVAC', 'hvac', 840, 840, 2690, 220),
   symbol('GR', 'Supply grille', 'HVAC', 'hvac', 580, 300, 2850, 75),
-  symbol('DUCT', 'Duct section', 'HVAC', 'hvac', 1600, 400, 2670, 240)
+  symbol('DUCT', 'Duct section', 'HVAC', 'hvac', 1600, 400, 2670, 240),
+  ...productionLibrary
 ];
 
 export function completeLayerCatalogue(drawing) {
@@ -169,7 +173,8 @@ export function resolveEngineering(drawing) {
   for (const item of drawing.objects) {
     if (item.kind !== 'truss') continue;
     const wall = byId.get(item.wall);
-    const centerline = wall ? wallPath(wall, item.offset / factor) : item.nodes.map(node => ({ x: item.x + node.x, y: item.y + node.y }));
+    const curvePath = item.curve && wallPath({ ...item, kind: 'arc', width: item.curve.end.x, height: item.curve.end.y, bend: item.curve.bend });
+    const centerline = wall ? wallPath(wall, item.offset / factor) : curvePath || item.nodes.map(node => ({ x: item.x + node.x, y: item.y + node.y }));
     byId.set(item.id, { ...item, centerline });
   }
   for (const item of drawing.objects) {
@@ -195,7 +200,8 @@ export function detachEngineering(objects, removed, resolved) {
     }
     if (item.kind === 'truss' && removed.has(item.wall)) {
       const nodes = resolved.get(item.id).centerline.map(point => ({ x: point.x - item.x, y: point.y - item.y }));
-      return { ...item, wall: '', nodes };
+      const { curve: _curve, ...remaining } = item;
+      return { ...remaining, wall: '', nodes };
     }
     if (item.kind !== 'route' || (!removed.has(item.source) && !removed.has(item.target))) return item;
     const path = resolved.get(item.id).centerline;

@@ -6,3 +6,4 @@ references/**/*.png
 *.local.log
 .avitplanner-data/
 .vercel/
+dist/

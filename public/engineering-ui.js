@@ -1,6 +1,7 @@
 import { escapeHtml as h } from './graphics.js';
 import { circularArc, containments, resolveEngineering, routeLength, routeStatuses, systems, worldPoint } from './engineering.js';
 import { mmText, units } from './model.js';
+import { beamGeometry, productionSettings, validProduction } from './production.js';
 
 export function nextReference(code, drawing, position) {
   const zone = position && drawing.objects.find(item => {
@@ -22,7 +23,7 @@ export function nextReference(code, drawing, position) {
 
 export function createEquipment(template, drawing, point) {
   const scale = drawing.scale?.factor ?? 1;
-  return {
+  const equipment = {
     ...point, kind: template.kind, name: template.name, width: template.width / scale, height: template.height / scale,
     elevation: template.z, depth: template.depth, layer: template.layer, symbolCode: template.code,
     equipment: {
@@ -30,6 +31,9 @@ export function createEquipment(template, drawing, point) {
       status: 'Proposed', weight: 0, power: 0, price: 0, tilt: 0, physicalWidth: template.width, physicalHeight: template.height
     }
   };
+  const profile = productionSettings(equipment);
+  if (profile) equipment.production = profile;
+  return equipment;
 }
 
 export function choices(label, key, items, selected) {
@@ -45,7 +49,7 @@ export function engineeringFields(item, drawing, unit, field) {
   if (item.equipment) {
     const data = item.equipment;
     const trusses = drawing.objects.filter(candidate => candidate.kind === 'truss');
-    return '<details open><summary>Equipment</summary>' + text('Equipment reference', 'equipmentRef', data.ref) +
+    return productionFields(item, drawing, unit, field) + '<details' + (productionSettings(item) ? '' : ' open') + '><summary>Equipment</summary>' + text('Equipment reference', 'equipmentRef', data.ref) +
       '<div class="field-grid">' + physical('Mount elevation', 'elevation', item.elevation ?? 0) + physical('Body height', 'depth', item.depth ?? 100, 'min="0.000001"') +
       physical('Physical width', 'physicalWidth', data.physicalWidth, 'min="0"') + physical('Physical depth', 'physicalHeight', data.physicalHeight, 'min="0"') +
       number('Weight (kg)', 'weight', data.weight, 'min="0"') + number('Power (W)', 'power', data.power, 'min="0"') +
@@ -76,11 +80,14 @@ export function engineeringFields(item, drawing, unit, field) {
   }
   if (item.kind === 'truss') {
     const walls = drawing.objects.filter(object => ['wall', 'arc'].includes(object.kind));
+    const arc = item.curve && circularArc(item.curve.end, item.curve.bend);
     return '<details open><summary>Truss</summary>' + text('Truss reference', 'trussRef', item.ref) +
       physical('Truss width', 'trussWidth', item.width, 'min="0.000001"') +
       physical('Mount elevation', 'elevation', item.elevation) +
       choices('Follow wall', 'wall', [['', 'Independent path'], ...walls.map(wall => [wall.id, wall.name])], item.wall ?? '') +
       physical('Signed wall offset', 'offset', item.offset) +
+      (arc ? '<p class="muted">Radius ' + h(mmText(arc.radius * (drawing.scale?.factor ?? 1), unit)) + ' · Sweep ' + Math.round(Math.abs(arc.sweep * 180 / Math.PI)) + '°</p>' : '') +
+      (item.wall || item.curve ? '<button type="button" data-invert-truss>' + (item.wall ? 'Flip to other side of wall' : 'Invert curve') + '</button> ' : '') +
       '<button type="button" data-space-mounts>Space mounted equipment evenly</button></details>';
   }
   if (item.kind === 'window' || item.kind === 'door') {
@@ -94,6 +101,36 @@ export function engineeringFields(item, drawing, unit, field) {
       '<button type="button" data-offset-truss>Create offset truss…</button>';
   }
   return '';
+}
+
+function productionFields(item, drawing, unit, field) {
+  const settings = productionSettings(item);
+  if (!settings) return '';
+  const { profile } = settings;
+  const adjustable = ['light', 'projector', 'screen', 'fog', 'mirror'].includes(profile);
+  if (!adjustable) return '';
+  const number = (label, key, value, limits = '') => field(label, key, value, 'type="number" step="any" required ' + limits);
+  const active = '<label class="check-label"><input type="checkbox" name="productionEnabled" value="yes"' + (settings.enabled ? ' checked' : '') + '>Show effect in preview</label>';
+  const color = field(profile === 'light' ? 'RGB colour' : profile === 'screen' ? 'Display frame colour' : 'Preview colour', 'productionColor', settings.color, 'type="color"');
+  const heading = ['light', 'projector'].includes(profile) ? '<div class="field-grid">' +
+    number('Pan offset (°)', 'productionPan', settings.pan, 'min="-360" max="360"') +
+    number('Downward tilt (°)', 'productionTilt', settings.tilt, 'min="-89" max="89"') +
+    number((profile === 'projector' ? 'Throw distance' : 'Beam reach') + ' (' + unit + ')', 'productionDistance', settings.distance / units[unit], 'min="0.0001"') +
+    (profile === 'light' ? number('Beam angle (°)', 'productionBeam', settings.beam, 'min="4" max="110"') +
+      number('Intensity (%)', 'productionLevel', settings.level, 'min="0" max="100"') :
+      number('Throw ratio', 'throwRatio', settings.throwRatio, 'min="0.1" max="25"') +
+      number('Image aspect ratio', 'productionAspect', settings.aspect, 'min="0.5" max="6"')) + '</div>' : '';
+  const sources = drawing.objects.filter(object => object.kind === 'media').map(object => [object.media.id, object.name]);
+  if (settings.media && !sources.some(([id]) => id === settings.media)) sources.push([settings.media, 'Current attached file']);
+  const display = ['screen', 'projector'].includes(profile) ? choices('Display content', 'productionMedia', [['', 'Built-in AV test pattern'], ...sources], settings.media) : '';
+  const beam = profile === 'projector' ? beamGeometry(item) : null;
+  const coverage = beam ? '<p class="muted">Estimated image ' + h(mmText(beam.width, unit)) + ' × ' + h(mmText(beam.height, unit)) + '</p>' : '';
+  const pitch = profile === 'screen' && item.symbolCode === 'LED' ? number('LED pixel pitch (mm)', 'pixelPitch', settings.pixelPitch, 'min="0.1" max="50"') +
+    '<p class="muted">Estimated raster ' + Math.round(item.width * (drawing.scale?.factor ?? 1) / settings.pixelPitch) + ' × ' +
+    Math.round((item.depth ?? 1000) / settings.pixelPitch) + ' px</p>' : '';
+  return '<details open><summary>' + ({ light: 'Lighting focus', projector: 'Projection', screen: 'Display setup', fog: 'Atmosphere', mirror: 'Mirror ball' }[profile]) +
+    '</summary><input type="hidden" name="productionProfile" value="' + profile + '">' + active + color + heading + display + pitch + coverage +
+    (['projector', 'light'].includes(profile) ? '<button type="button" data-aim-fixture>Aim on plan…</button>' : '') + '</details>';
 }
 
 export function applyEngineeringFields(next, changes, unit, drawing) {
@@ -119,6 +156,15 @@ export function applyEngineeringFields(next, changes, unit, drawing) {
     }
     next.mount = changes.mount;
     next.mountAt = Number(changes.mountAt) / 100;
+    if (changes.productionProfile) {
+      const settings = { ...productionSettings(next), enabled: changes.productionEnabled === 'yes', color: changes.productionColor };
+      for (const [field, key] of [['productionPan', 'pan'], ['productionTilt', 'tilt'], ['productionBeam', 'beam'], ['productionLevel', 'level'],
+        ['throwRatio', 'throwRatio'], ['productionAspect', 'aspect'], ['pixelPitch', 'pixelPitch']]) if (field in changes) settings[key] = Number(changes[field]);
+      if ('productionDistance' in changes) settings.distance = Number(changes.productionDistance) * units[unit];
+      if ('productionMedia' in changes) settings.media = changes.productionMedia;
+      if (!validProduction(settings)) throw new Error('Check the fixture colour, aiming, and size values.');
+      next.production = settings;
+    }
   }
   if (next.kind === 'route') {
     next.ref = changes.routeRef.trim() || next.ref;
@@ -140,6 +186,7 @@ export function applyEngineeringFields(next, changes, unit, drawing) {
       const points = resolveEngineering(drawing).get(next.id).centerline;
       if (points.length < 2) throw new Error('Choose a valid truss offset before detaching it.');
       next.nodes = points.map(point => ({ x: point.x - next.x, y: point.y - next.y }));
+      delete next.curve;
     }
     next.wall = changes.wall;
   }

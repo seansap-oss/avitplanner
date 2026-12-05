@@ -207,6 +207,13 @@ dialog h2 { font-size: 17px; margin: 0 0 15px; }
 .team-account span, .team-card span, .team-list article span, .team-message time { color: #a9bbd3; }
 .team-account label { margin-top: 5px; }
 .team-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; margin: 10px 0; }
+.progress-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; margin: 12px 0; }
+.progress-card { display: grid; align-content: start; gap: 6px; min-width: 0; padding: 10px; background: #1c2b40; border: 1px solid #374b63; border-radius: 7px; overflow-wrap: anywhere; }
+.progress-card header { display: flex; justify-content: space-between; gap: 6px; }
+.progress-card header strong { color: #90bbf0; }
+.progress-card progress { width: 100%; height: 7px; accent-color: #6aa5f0; }
+.progress-card span, .progress-card small { color: #acc0d8; }
+.progress-card p { white-space: pre-wrap; margin: 0; }
 .team-card, .team-list article, .team-message, .team-thread, .team-invite, .team-contact { display: grid; gap: 5px; border: 1px solid #374b63; background: #1c2b40; border-radius: 7px; padding: 9px; text-align: left; overflow-wrap: anywhere; }
 .team-card { width: 100%; }
 .team-card small { text-transform: capitalize; color: #a4c3ee; }
@@ -256,6 +263,6 @@ dialog h2 { font-size: 17px; margin: 0 0 15px; }
   .team-nav { display: flex; overflow-x: auto; border-right: 0; border-bottom: 1px solid #35445a; }
   .team-nav button { white-space: nowrap; width: auto; }
   .team-main { padding: 10px; }
-  .team-grid, .team-fields { grid-template-columns: minmax(0, 1fr); }
+  .team-grid, .team-fields, .progress-grid { grid-template-columns: minmax(0, 1fr); }
   .tool-palette button { height: 27px; }
 }

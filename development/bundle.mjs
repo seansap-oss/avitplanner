@@ -11,7 +11,7 @@ const final = resolve(output, 'avitplanner-v' + version + '.tar.gz');
 const temporary = resolve(output, randomUUID() + '.partial');
 const releaseFiles = [
   'package.json', 'package-lock.json', 'server.mjs', 'collaboration.mjs', 'deployment.mjs', 'invitations.mjs', 'recovery.mjs',
-  'public', 'test', 'development/RELEASE_TIME.txt', 'development/recovery-cli.mjs', 'development/bundle.mjs', 'release',
+  'public', 'test', 'development/RELEASE_TIME.txt', 'development/recovery-cli.mjs', 'development/bundle.mjs', 'development/build-web.mjs', 'release',
   'README.md', 'PROJECT_STATUS.md', 'docs/RELEASE.md', 'docs/ROADMAP.md', '.env.example', 'Open AVITPlanner.cmd'
 ];
 let staged = false;

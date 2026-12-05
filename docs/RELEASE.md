@@ -1,6 +1,6 @@
 # Release and recovery
 
-The local app runs at http://127.0.0.1:4173/. A hosted installation uses one HTTPS address and one persistent SQLite data directory. The repository, hosting account and SMTP provider require owner approval and configuration. The release checks workflow runs tests and builds a bundle when installed in an approved GitHub repository.
+The local app runs at http://127.0.0.1:4173/. The Vercel edition serves the editor with browser-local drawings, media and progress. A hosted collaboration installation uses one HTTPS address and one persistent SQLite data directory. The release checks workflow runs tests and builds the release bundle.
 
 ## Pilot acceptance
 
@@ -34,9 +34,13 @@ To rehearse recovery, start the app against the new data directory on a separate
 
 To roll back application code, unpack the previous source bundle in a separate release directory, run its pinned install, and start it against a verified recovery copy first. Confirm the health response for v0.4.0 or newer, the release version, sign-in, and drawing access. Switch the service's application directory after verifying compatibility. Keep the same public origin.
 
-## Hosted deployment
+## Vercel browser deployment
 
-The app is a long-running Node service with a loopback listener. Use persistent storage and put a TLS reverse proxy on the same host. The included Linux systemd and Caddy examples describe that arrangement. This SQLite service needs persistent storage. Vercel Functions use ephemeral writable scratch space, so deploying there would require a durable database migration first. [Vercel runtime filesystem](https://vercel.com/docs/functions/runtimes#file-system-support)
+Run `npm ci` and `npm run build:web` to build `dist/`. The build includes the editor, pinned 3D libraries, and release metadata. The existing Vercel project uses `vercel.json` to build and serve this directory. Drawings, imported media, and progress are scoped to the browser and site address. Use the native backup to transfer a drawing from localhost. Shared sign-in, chat, versions, and progress publication require the collaboration service below.
+
+## Hosted collaboration
+
+The collaboration backend runs as a long-running Node service with a loopback listener. Use persistent storage and put a TLS reverse proxy on the same host. The included Linux systemd and Caddy examples describe that arrangement. Vercel Functions offer writable scratch space, so running collaboration on Vercel would require a durable database migration. [Vercel runtime filesystem](https://vercel.com/docs/functions/runtimes#file-system-support)
 
 Set the public HTTPS origin and an absolute persistent data directory in the host configuration, based on `.env.example`. For the included systemd example use `/var/lib/avitplanner` and provision the named service user and group. Keep the Node port private. Send requests through the reverse proxy, preserving the public Host header.
 

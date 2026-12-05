@@ -17,6 +17,7 @@ export function objectBounds(item) {
   if (['wall', 'dimension', 'arc'].includes(item.kind)) points = [{ x: 0, y: 0 }, { x: item.width, y: item.height }, ...(item.bend ? [item.bend] : [])];
   if (item.kind === 'zone') points = item.points.map(([x, y]) => ({ x, y }));
   if (['path', 'route', 'truss'].includes(item.kind)) points = item.nodes;
+  if (item.kind === 'truss' && item.curve && !item.wall) points = [{ x: 0, y: 0 }, item.curve.end, item.curve.bend];
   if (item.kind === 'label') {
     const width = item.text?.width ?? item.name.length * 150;
     const size = item.text?.size ?? 265;
@@ -45,7 +46,8 @@ export function rotateObject(item, current, degrees) {
   const center = toWorld(current, bounds.center);
   if (['wall', 'dimension', 'route', 'truss'].includes(item.kind)) {
     const start = toWorld({ ...center, angle: degrees }, { x: item.x - center.x, y: item.y - center.y });
-    if (item.nodes) return { ...item, ...start, nodes: item.nodes.map(node => ({ ...node, ...rotate(node, degrees) })) };
+    if (item.nodes) return { ...item, ...start, nodes: item.nodes.map(node => ({ ...node, ...rotate(node, degrees) })),
+      ...(item.curve ? { curve: { end: rotate(item.curve.end, degrees), bend: rotate(item.curve.bend, degrees) } } : {}) };
     const vector = rotate({ x: item.width, y: item.height }, degrees);
     return { ...item, x: round(start.x), y: round(start.y), width: round(vector.x), height: round(vector.y) };
   }
@@ -86,6 +88,13 @@ export function resizeObjectCorner(item, origin, handle, point, proportional = f
     const points = item.points.map(([x, y]) => { const next = move(x, y); return [next.x, next.y]; });
     const label = move(item.labelX ?? bounds.center.x, item.labelY ?? bounds.center.y);
     return { ...item, points, labelX: label.x, labelY: label.y };
+  }
+  if (item.curve) {
+    const zero = move(0, 0);
+    const adjustedOrigin = toWorld(origin, zero);
+    const shift = point => { const shifted = move(point.x, point.y); return { x: shifted.x - zero.x, y: shifted.y - zero.y }; };
+    const curve = { end: shift(item.curve.end), bend: shift(item.curve.bend) };
+    return { ...item, ...adjustedOrigin, curve, nodes: [{ x: 0, y: 0 }, curve.end] };
   }
   if (item.nodes) return { ...item, nodes: item.nodes.map(node => ({ ...node, ...move(node.x, node.y) })) };
   return item;

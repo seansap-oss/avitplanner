@@ -61,7 +61,7 @@ function picture(element, maxEdge = 640) {
 
 function referencedIds(project) {
   return [...new Set([project.drawing, ...project.revisions.map(revision => revision.drawing)]
-    .flatMap(drawing => drawing.objects.filter(item => item.kind === 'media').map(item => item.media.id)))];
+    .flatMap(drawing => drawing.objects.flatMap(item => [item.media?.id, item.production?.media].filter(Boolean))))];
 }
 
 export function createMediaLibrary(onChange) {
@@ -184,8 +184,11 @@ export function createMediaLibrary(onChange) {
     }
     for (const id of ids) if (!inputs.has(id)) throw new Error('The backup does not include a media file referenced by the drawing.');
     for (const record of inputs.values()) await access('readwrite', record, 'add');
-    const replace = drawing => ({ ...drawing, objects: drawing.objects.map(item => item.kind === 'media' ?
-      { ...item, media: { ...item.media, id: inputs.get(item.media.id).id } } : item) });
+    const replace = drawing => ({ ...drawing, objects: drawing.objects.map(item => {
+      if (item.kind === 'media') return { ...item, media: { ...item.media, id: inputs.get(item.media.id).id } };
+      if (item.production?.media) return { ...item, production: { ...item.production, media: inputs.get(item.production.media).id } };
+      return item;
+    }) });
     return { ...project, drawing: replace(project.drawing), revisions: project.revisions.map(revision => ({ ...revision, drawing: replace(revision.drawing) })) };
   }
 

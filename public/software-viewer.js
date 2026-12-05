@@ -1,8 +1,8 @@
 import { Vector3 } from 'three';
 
 function textureTriangle(context, image, [a, b, c]) {
-  const width = image.videoWidth || image.naturalWidth;
-  const height = image.videoHeight || image.naturalHeight;
+  const width = image.videoWidth || image.naturalWidth || image.width;
+  const height = image.videoHeight || image.naturalHeight || image.height;
   if (!width || !height || ('readyState' in image && image.readyState < 2)) return;
   const [u0, u1, u2] = [a.u * width, b.u * width, c.u * width];
   const [v0, v1, v2] = [(1 - a.v) * height, (1 - b.v) * height, (1 - c.v) * height];
@@ -36,7 +36,7 @@ export function createSoftwareRenderer(contents) {
       scene.updateMatrixWorld(true);
       camera.updateMatrixWorld(true);
       const width = domElement.width, height = domElement.height;
-      context.fillStyle = '#dce6f0';
+      context.fillStyle = '#' + scene.background.getHexString();
       context.fillRect(0, 0, width, height);
       const faces = [];
       const point = new Vector3();
@@ -50,14 +50,16 @@ export function createSoftwareRenderer(contents) {
         const total = geometry.index?.count ?? vertices.length;
         const color = '#' + mesh.material.color.getHexString();
         const image = mesh.material.map?.image;
+        const opacity = mesh.material.transparent ? mesh.material.opacity : 1;
         for (let index = 0; index + 2 < total; index += 3) {
           const points = [0, 1, 2].map(offset => vertices[geometry.index?.getX(index + offset) ?? index + offset]);
           if (points.some(vertex => !Number.isFinite(vertex.x) || vertex.z <= -1 || vertex.z >= 1)) continue;
-          faces.push({ points, depth: points.reduce((sum, vertex) => sum + vertex.z, 0) / 3, color, image });
+          faces.push({ points, depth: points.reduce((sum, vertex) => sum + vertex.z, 0) / 3, color, image, opacity });
         }
       }
       faces.sort((a, b) => b.depth - a.depth);
       for (const face of faces) {
+        context.globalAlpha = face.opacity;
         const [a, b, c] = face.points;
         context.beginPath();
         context.moveTo(a.x, a.y);
@@ -72,6 +74,7 @@ export function createSoftwareRenderer(contents) {
           context.stroke();
         }
       }
+      context.globalAlpha = 1;
     }
   };
 }

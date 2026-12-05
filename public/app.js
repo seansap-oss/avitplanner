@@ -13,6 +13,8 @@ import { configureFullscreen, configureWorkspaceLayout } from './layout.js';
 import { createMediaLibrary } from './media.js';
 import { drawingPng, showScreenshot } from './screenshot.js';
 import { canRotate, objectBounds, resizeObjectCorner, rotateObject, toLocal, toWorld } from './transforms.js';
+import { productionSettings, reflectBend } from './production.js';
+import { createStageDemo } from './stage-demo.js';
 
 const $ = selector => document.querySelector(selector);
 const canvas = $('#canvas');
@@ -35,6 +37,9 @@ const tools = {
   zone: ['Zone boundary', '', 'Click the corners of a zone. Press Enter to finish.'],
   route: ['Cable route', 'L', 'Click successive waypoints. Press Enter to finish.'],
   truss: ['Straight truss', '', 'Click both ends. For an offset truss, select an existing wall.'],
+  'curved-truss': ['Curved truss', '', 'Click the start, a point on the curve, and the end.'],
+  'audience-point': ['Set audience viewpoint', '', 'Click a standing position, then click the direction to face.'],
+  'aim-fixture': ['Aim fixture', '', 'Click the point where the fixture should aim.'],
   dimension: ['Measure', 'M', 'Click two points to add a distance dimension.'],
   label: ['Text', 'T', 'Click the floor or click an object to attach a label.'],
   pin: ['Pin', '', 'Click the drawing or an object to place a linked pin.'],
@@ -63,6 +68,7 @@ const team = createTeam({
   saveDirectory(directory) {
     updateProject({ ...localProject(), directory });
   },
+  saveProgress(progressLog) { updateProject({ ...localProject(), progressLog }); },
   changed() {
     selection.clear();
     undoStack.length = redoStack.length = 0;
@@ -101,11 +107,14 @@ let fitScale = 0.04;
 let viewer = null;
 let viewerLoad = null;
 let pendingMediaFocus = null;
+let pendingAudience = false;
+const audienceViews = new Map();
+let showEffects = true;
 let fullWalls = false;
 let textMode = 'straight';
 const media = createMediaLibrary((id, ready) => {
   if (ready) {
-    if (selection.size === 1 && drawing().objects.some(item => selection.has(item.id) && item.media?.id === id)) renderInspector();
+    if (selection.size === 1 && drawing().objects.some(item => selection.has(item.id) && (item.media?.id === id || item.production?.media === id))) renderInspector();
     paint();
     return;
   }
@@ -242,7 +251,7 @@ function activeTool(id) {
 function renderTools() {
   const button = (id, label) => toolbarButton(id, tools[id][0] + (tools[id][1] ? ' (' + tools[id][1] + ')' : ''), { label, pressed: tool === id });
   const editing = team.canEdit();
-  const shapeName = ['rect', 'circle', 'label', 'window', 'zone', 'truss'].includes(tool) ? tools[tool][0] : 'Shapes';
+  const shapeName = ['rect', 'circle', 'label', 'window', 'zone', 'truss', 'curved-truss'].includes(tool) ? tools[tool][0] : 'Shapes';
   $('#toolbar').innerHTML = view === '3d' ? '<span class="toolbar-title">Shared coordination model</span>' : !editing ?
     button('select', 'Select') + button('pan', 'Pan') + '<i></i><span class="toolbar-title">Read-only snapshot</span>' :
     button('select', 'Select') + button('pan', 'Pan') + '<i></i>' +
@@ -280,10 +289,14 @@ function renderSidebar() {
   $('#add-layer').hidden = panel !== 'layers';
   $('#add-symbol').hidden = panel !== 'assets';
   if (panel === 'assets') {
+    const terms = search.split(/[\s‐‑–-]+/).filter(Boolean);
     const groups = Map.groupBy(templates().map((item, index) => ({ item, index }))
-      .filter(({ item }) => [item.name, item.code, item.category].join(' ').toLowerCase().includes(search)), row => row.item.category);
+      .filter(({ item }) => {
+        const keywords = [item.name, item.code, item.category].join(' ').toLowerCase();
+        return terms.every(term => keywords.includes(term));
+      }), row => row.item.category);
     $('#layers').innerHTML = [...groups].map(([name, rows]) => '<section class="layer-group"><h2>' + h(name) + '</h2>' +
-      rows.map(({ item, index }) => '<button class="asset" draggable="true" data-asset="' + index + '">' + icon(item.kind) +
+      rows.map(({ item, index }) => '<button class="asset" draggable="true" data-asset="' + index + '">' + icon(item.profile ?? item.kind) +
         '<span>' + h(item.name) + '</span>' + icon('plus') + '</button>').join('') + '</section>').join('') ||
       '<p class="muted">No symbols match this search.</p>';
     return;
@@ -402,6 +415,14 @@ function renderInspector() {
     }
     node.prepend(section);
   }
+  const sourceClip = media.peek(item.production?.media);
+  if (sourceClip?.video) {
+    const section = document.createElement('section');
+    section.className = 'media-inspector';
+    sourceClip.element.controls = true;
+    section.append(sourceClip.element);
+    node.append(section);
+  }
 }
 
 function paint() {
@@ -410,13 +431,14 @@ function paint() {
   const byId = resolveEngineering(data);
   const mediaIds = new Set();
   for (const item of data.objects) {
-    if (item.kind !== 'media' || !objectVisible(item, layers.get(item.layer))) continue;
-    mediaIds.add(item.media.id);
-    if (!media.peek(item.media.id)) void media.get(item.media.id);
+    const id = item.media?.id || item.production?.media;
+    if (!id || !objectVisible(item, layers.get(item.layer))) continue;
+    mediaIds.add(id);
+    if (!media.peek(id)) void media.get(id);
   }
   media.pauseExcept(mediaIds);
   if (view === '3d') {
-    viewer?.update(data, byId, selection, fullWalls);
+    viewer?.update(data, byId, selection, fullWalls, showEffects);
     return;
   }
   const order = { zone: 0, path: 1, rect: 2, circle: 2, arc: 3, wall: 3, door: 4, window: 4, truss: 5, route: 6, label: 7, dimension: 7, markup: 8 };
@@ -469,7 +491,8 @@ function paint() {
         class: 'handle text-handle', 'data-object': item.id, 'data-end': 'text-resize',
         transform: 'translate(' + origin.x + ' ' + origin.y + ') rotate(' + origin.angle + ')' }));
     }
-    const coordinates = item.kind === 'zone' ? item.points.map(([x, y]) => ({ x, y })) : item.kind === 'arc' && item.bend
+    const coordinates = item.kind === 'truss' && !item.wall && item.curve ? [{ x: 0, y: 0 }, item.curve.bend, item.curve.end]
+      : item.kind === 'zone' ? item.points.map(([x, y]) => ({ x, y })) : item.kind === 'arc' && item.bend
       ? [{ x: 0, y: 0 }, item.bend, { x: item.width, y: item.height }] : ['route', 'path'].includes(item.kind) || (item.kind === 'truss' && !item.wall) ? item.nodes : [];
     for (const [index, point] of coordinates.entries()) {
       if (item.kind === 'route' && ((index === 0 && item.source) || (index === coordinates.length - 1 && item.target))) continue;
@@ -520,6 +543,7 @@ function render() {
       if (view === '3d') {
         paint();
         if (pendingMediaFocus) { viewer.focusMedia(pendingMediaFocus); pendingMediaFocus = null; }
+        if (pendingAudience) { viewer.audience(audienceViews.get(project().id)); pendingAudience = false; }
       }
     }).catch(error => {
       console.warn('3D viewer unavailable', error);
@@ -632,12 +656,12 @@ function place(item, preferredLayer) {
 }
 
 function chooseTool(id) {
-  if (!team.canEdit() && !['select', 'pan', 'pin', 'sticky'].includes(id)) {
+  if (!team.canEdit() && !['select', 'pan', 'pin', 'sticky', 'audience-point'].includes(id)) {
     status('Start a working copy before editing this version.', true);
     return;
   }
-  if (id === 'truss') view = 'ceiling';
-  if (id === 'zone') view = 'plan';
+  if (id === 'truss' || id === 'curved-truss') view = 'ceiling';
+  if (id === 'zone' || id === 'audience-point') view = 'plan';
   if (['pin', 'sticky', 'label'].includes(id) && view === '3d') view = 'plan';
   activeTool(id);
   render();
@@ -736,6 +760,31 @@ function draftShape(kind, a, b) {
 function clickDraw(event) {
   const position = pointer(event, true);
   const hit = drawing().objects.find(item => item.id === event.target.closest('[data-object]')?.dataset.object);
+  if (tool === 'aim-fixture') {
+    const original = drawing().objects.find(item => selection.has(item.id));
+    const settings = original && productionSettings(original);
+    if (!settings || !team.canEdit() || layerFor(original.layer).locked) return;
+    const fixture = resolveEngineering(drawing()).get(original.id);
+    const origin = worldPoint(fixture, { x: fixture.width / 2, y: fixture.height / 2 });
+    const target = pointer(event);
+    const factor = drawing().scale?.factor ?? 1;
+    const dx = (target.x - origin.x) * factor;
+    const dz = (target.y - origin.y) * factor;
+    const run = Math.hypot(dx, dz);
+    if (run < 25) { status('Pick a more distant aiming point.', true); return; }
+    const onWall = ['wall', 'arc'].includes(hit?.kind);
+    const surface = hit?.media?.surface === 'wall' ? hit.elevation + hit.media.screenHeight / 2
+      : productionSettings(hit ?? {})?.profile === 'screen' ? (hit.elevation ?? 0) + (hit.depth ?? 0) / 2
+      : onWall ? (hit.elevation ?? 0) + (hit.depth ?? 3000) / 2 : 0;
+    const drop = (fixture.elevation ?? 0) + (fixture.depth ?? 120) * 0.62 - surface;
+    const delta = Math.atan2(dz, dx) * 180 / Math.PI - fixture.angle;
+    const heading = ((delta + 180) % 360 + 360) % 360 - 180;
+    const distance = Math.min(100000, Math.max(25, Math.hypot(run, drop) - (onWall ? (hit.thickness ?? 180) * factor / 2 + 15 : 0)));
+    const production = { ...settings, pan: heading, tilt: Math.max(-89, Math.min(89, Math.atan2(drop, run) * 180 / Math.PI)), distance, enabled: true };
+    activeTool('select');
+    setDrawing({ ...drawing(), objects: drawing().objects.map(item => item.id === original.id ? { ...item, production } : item) });
+    return;
+  }
   if (placingMedia) {
     const mediaObject = placingMedia;
     const walls = document.elementsFromPoint(event.clientX, event.clientY).map(node => node.closest('[data-object]')?.dataset.object);
@@ -785,9 +834,20 @@ function clickDraw(event) {
     noteDialog(tool, pointer(event), hit);
     return;
   }
-  if (['zone', 'route', 'arc'].includes(tool)) {
+  if (tool === 'audience-point') {
+    if (!firstPoint) { firstPoint = position; return; }
+    if (distance(firstPoint, position) < 1) return;
+    audienceViews.set(project().id, { from: firstPoint, to: position });
+    view = '3d';
+    activeTool('select');
+    pendingAudience = !viewer;
+    render();
+    viewer?.audience(audienceViews.get(project().id));
+    return;
+  }
+  if (['zone', 'route', 'arc', 'curved-truss'].includes(tool)) {
     if (pathPoints.at(-1) && distance(pathPoints.at(-1), position) < 1) return;
-    if (tool !== 'arc' || pathPoints.length < 2) {
+    if (!['arc', 'curved-truss'].includes(tool) || pathPoints.length < 2) {
       pathPoints.push(position);
       renderTools();
       return;
@@ -799,8 +859,10 @@ function clickDraw(event) {
       status('Choose an end point away from the straight line.', true);
       return;
     }
+    const truss = tool === 'curved-truss';
     activeTool('select');
-    place({ ...start, kind: 'arc', name: 'Curved wall', width: end.x, height: end.y, bend, thickness: 180 }, 'walls');
+    if (truss) place({ ...newTruss([start, position]), name: 'Curved truss', curve: { end, bend } }, 'structural');
+    else place({ ...start, kind: 'arc', name: 'Curved wall', width: end.x, height: end.y, bend, thickness: 180 }, 'walls');
     return;
   }
   if (!firstPoint) {
@@ -974,6 +1036,16 @@ canvas.addEventListener('pointermove', event => {
       let updated = item;
       if (item.kind === 'zone') updated = { ...item, points: item.points.map((old, index) => node === index ? [point.x, point.y] : old) };
       if (['path', 'route', 'truss'].includes(item.kind)) updated = { ...item, nodes: item.nodes.map((old, index) => node === index ? { ...old, ...point } : old) };
+      if (item.kind === 'truss' && item.curve && !item.wall) {
+        const curve = { end: { ...item.curve.end }, bend: { ...item.curve.bend } };
+        const origin = node === 0 ? world : item;
+        if (node === 0) {
+          for (const key of ['end', 'bend']) curve[key] = { x: curve[key].x - point.x, y: curve[key].y - point.y };
+        } else if (node === 1) curve.bend = point;
+        else curve.end = point;
+        if (!circularArc(curve.end, curve.bend)) return;
+        updated = { ...item, x: origin.x, y: origin.y, curve, nodes: [{ x: 0, y: 0 }, curve.end] };
+      }
       if (item.kind === 'arc') {
         if (node === 0) updated = { ...item, ...world, width: item.width - point.x, height: item.height - point.y, bend: { x: item.bend.x - point.x, y: item.bend.y - point.y } };
         if (node === 1) updated = { ...item, bend: point };
@@ -1044,7 +1116,7 @@ canvas.addEventListener('pointermove', event => {
   if (pathPoints.length) {
     const current = pointer(event, true);
     const line = [...pathPoints, current];
-    if (tool === 'arc' && pathPoints.length === 2) {
+    if (['arc', 'curved-truss'].includes(tool) && pathPoints.length === 2) {
       const [start, middle] = pathPoints;
       const candidate = { ...start, id: 'preview', kind: 'arc', angle: 0, width: current.x - start.x, height: current.y - start.y, bend: { x: middle.x - start.x, y: middle.y - start.y } };
       if (circularArc({ x: candidate.width, y: candidate.height }, candidate.bend)) {
@@ -1058,7 +1130,7 @@ canvas.addEventListener('pointermove', event => {
   }
   if (!firstPoint) return;
   const point = pointer(event, true);
-  if (tool === 'calibrate' || tool === 'truss') {
+  if (tool === 'calibrate' || tool === 'truss' || tool === 'audience-point') {
     previewElement.replaceChildren(svg('line', { x1: firstPoint.x, y1: firstPoint.y, x2: point.x, y2: point.y, class: 'calibration-line' }));
     return;
   }
@@ -1321,7 +1393,8 @@ $('#inspector').addEventListener('submit', event => {
 
 $('#projects').onclick = event => {
   const bounds = event.currentTarget.getBoundingClientRect();
-  showMenu(bounds.left, bounds.bottom + 5, [['project-directory', 'Project directory & site map'], ['pilot-review', 'Pilot acceptance review'], ['team-projects', 'Team projects & access'], ['local-projects', 'Browser-local projects']]);
+  showMenu(bounds.left, bounds.bottom + 5, [['project-directory', 'Project directory & site map'], ['project-progress', 'Discipline progress'],
+    ['stage-demo', 'Open stage production example'], ['pilot-review', 'Pilot acceptance review'], ['team-projects', 'Team projects & access'], ['local-projects', 'Browser-local projects']]);
 };
 $('#save').onclick = () => {
   if (!team.canEdit()) return;
@@ -1348,6 +1421,7 @@ $('#versions').onclick = () => {
 };
 $('#team').onclick = () => team.open(team.active ? 'members' : 'projects');
 $('#chat').onclick = () => team.open(team.active ? 'chat' : 'projects');
+$('#progress').onclick = () => team.open('progress');
 $('#file-menu').onclick = event => {
   const bounds = event.currentTarget.getBoundingClientRect();
   showMenu(bounds.left, bounds.bottom + 4, [['open-drawing', 'Open drawing backup…'], ['import-dxf', 'Import DXF linework…'],
@@ -1387,6 +1461,12 @@ $('#zoom-out').onclick = () => zoomAt(1 / 1.3);
 $('#fit').onclick = fit;
 $('#fit-model').onclick = () => viewer?.fit();
 $('#top-camera').onclick = () => viewer?.fit(true);
+$('#audience-camera').onclick = () => viewer?.audience(audienceViews.get(project().id));
+$('#show-effects').onclick = event => {
+  showEffects = !showEffects;
+  event.currentTarget.setAttribute('aria-pressed', String(showEffects));
+  paint();
+};
 $('#wall-height').onclick = event => {
   fullWalls = !fullWalls;
   event.currentTarget.setAttribute('aria-pressed', fullWalls);
@@ -1485,7 +1565,7 @@ document.addEventListener('click', event => {
   }
   if (action === 'shapes') {
     const bounds = button.getBoundingClientRect();
-    showMenu(bounds.left, bounds.bottom + 4, [['rect', 'Rectangle (R)'], ['circle', 'Ellipse (E)'], ['window', 'Window opening'], ['zone', 'Zone boundary'], ['select-zone', 'Select zones'], ['truss', 'Straight truss'], ['text-straight', 'Text (T)'], ['pin', 'Place pin'], ['sticky', 'Place sticky note'], ['calibrate', 'Calibrate scale']]);
+    showMenu(bounds.left, bounds.bottom + 4, [['rect', 'Rectangle (R)'], ['circle', 'Ellipse (E)'], ['window', 'Window opening'], ['zone', 'Zone boundary'], ['select-zone', 'Select zones'], ['truss', 'Straight truss'], ['curved-truss', 'Curved truss'], ['audience-point', 'Set audience viewpoint'], ['text-straight', 'Text (T)'], ['pin', 'Place pin'], ['sticky', 'Place sticky note'], ['calibrate', 'Calibrate scale']]);
   }
   if (action === 'undo') traverseHistory(undoStack, redoStack);
   if (action === 'redo') traverseHistory(redoStack, undoStack);
@@ -1507,6 +1587,15 @@ document.addEventListener('click', event => {
     } else chooseTool('label');
   }
   if (command === 'project-directory') team.open('directory');
+  if (command === 'project-progress') team.open('progress');
+  if (command === 'stage-demo') {
+    let example = workspace.projects.find(item => item.stageDemo);
+    if (!example) {
+      example = checkpoint(createStageDemo(), 'Stage production example');
+      workspace.projects.push(example);
+    }
+    switchProject(example.id);
+  }
   if (command === 'pilot-review') team.open('pilot');
   if (command === 'team-projects') team.open('projects');
   if (command === 'local-projects') openProjects();
@@ -1534,6 +1623,7 @@ document.addEventListener('click', event => {
   const selected = drawing().objects.find(item => selection.has(item.id));
   if ('teamHistory' in button.dataset) team.open('versions');
   if (selected && team.canEdit() && !layerFor(selected.layer).locked) {
+    if ('aimFixture' in button.dataset) { view = 'plan'; chooseTool('aim-fixture'); }
     if ('formatLabel' in button.dataset) textDialog(selected, null, selected);
     if ('addObjectLabel' in button.dataset) {
       const resolved = resolveEngineering(drawing());
@@ -1556,6 +1646,11 @@ document.addEventListener('click', event => {
       const positions = new Map(placements.map((item, index) => [item.id, (index + 1) / (placements.length + 1)]));
       setDrawing({ ...drawing(), objects: drawing().objects.map(item => positions.has(item.id) ? { ...item, mountAt: positions.get(item.id) } : item) });
     }
+  }
+  if ('invertTruss' in button.dataset && selected?.kind === 'truss' && team.canEdit() && !layerFor(selected.layer).locked) {
+    const next = selected.wall ? { ...selected, offset: -selected.offset } :
+      { ...selected, curve: { ...selected.curve, bend: reflectBend(selected.curve.end, selected.curve.bend) } };
+    setDrawing({ ...drawing(), objects: drawing().objects.map(item => item.id === next.id ? next : item) });
   }
   if ('addNode' in button.dataset || 'removeNode' in button.dataset) editRouteNodes(selected, button.dataset.removeNode);
   if (button.dataset.downloadSchedule) {
@@ -1663,6 +1758,7 @@ for (const [id, image, label] of [
   ['exchange', 'more', ''],
   ['fullscreen', 'fullscreen', ''], ['reset-layout', 'layout', ''],
   ['capture-screen', 'camera', ''],
+  ['progress', 'progress', ''],
   ['add-layer', 'plus', ''], ['add-symbol', 'plus', ''], ['zoom-in', 'plus', ''], ['zoom-out', 'minus', ''], ['fit', 'fit', '']
 ]) $('#' + id).innerHTML = icon(image) + (label ? '<span>' + label + '</span>' : '');
 $('.layers-panel [data-restore-panel]').innerHTML = icon('layers');
@@ -1675,10 +1771,14 @@ $('#exchange').title = 'CAD exchange';
 fetch('/release.json').then(response => {
   if (!response.ok) throw new Error('Release metadata unavailable');
   return response.json();
-}).then(({ version, builtAt }) => {
+}).then(({ version, builtAt, browserOnly }) => {
   $('#release').textContent = 'App v' + version + ' · ' + dateText(builtAt);
   $('#release').dateTime = builtAt;
-}).catch(() => { $('#release').textContent = 'Release details unavailable'; });
+  return team.start(browserOnly === true);
+}).catch(() => {
+  $('#release').textContent = 'Release details unavailable';
+  return team.start();
+});
 
 function configurePalette() {
   const palette = $('#tool-palette');
@@ -1723,4 +1823,3 @@ persist();
 render();
 fit();
 configurePalette();
-void team.start();
